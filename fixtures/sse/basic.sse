@@ -1,0 +1,14 @@
+id: 1
+event: agentux
+data: {"protocol":"agent-ux","version":"0.1","id":"evt_1","runId":"run_sse","seq":1,"type":"run.started","ts":1760000000000,"payload":{"title":"SSE fixture"}}
+
+: heartbeat 1760000000100
+
+id: 2
+event: agentux
+data: {"protocol":"agent-ux","version":"0.1","id":"evt_2","runId":"run_sse","messageId":"msg_1","seq":2,"type":"text.delta","ts":1760000000200,"payload":{"textId":"txt_1","delta":"Hello"}}
+
+id: 3
+event: agentux
+data: {"protocol":"agent-ux","version":"0.1","id":"evt_3","runId":"run_sse","seq":3,"type":"run.finished","ts":1760000000300,"payload":{}}
+

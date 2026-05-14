@@ -1,0 +1,384 @@
+import {
+  AGENT_UX_EVENT_TYPES,
+  AGENT_UX_PROTOCOL,
+  AGENT_UX_SUPPORTED_VERSIONS,
+  AGENT_UX_VISIBILITIES,
+  ARTIFACT_DELTA_FORMATS,
+  ARTIFACT_KINDS,
+  REASONING_STATUSES,
+  RUN_ERROR_CATEGORIES,
+  STATE_PATCH_FORMATS,
+  STEP_KINDS,
+  TERMINAL_STATUSES,
+  TEXT_FORMATS,
+  TEXT_ROLES,
+  TOOL_CALL_ARGS_FORMATS,
+  TOOL_CALL_SAFETY_LEVELS,
+  type AgentUXEvent,
+  type AgentUXEventType,
+} from "./events";
+
+export type AgentUXValidationIssue = {
+  path: string;
+  message: string;
+};
+
+export type AgentUXValidationResult =
+  | {
+      ok: true;
+      event: AgentUXEvent;
+    }
+  | {
+      ok: false;
+      errors: AgentUXValidationIssue[];
+    };
+
+type IssueSink = (path: string, message: string) => void;
+
+const knownEventTypes = new Set<string>(AGENT_UX_EVENT_TYPES);
+const supportedVersions = new Set<string>(AGENT_UX_SUPPORTED_VERSIONS);
+
+export function validateAgentUXEvent(value: unknown): AgentUXValidationResult {
+  const errors: AgentUXValidationIssue[] = [];
+  const issue: IssueSink = (path, message) => errors.push({ path, message });
+
+  if (!isRecord(value)) {
+    return {
+      ok: false,
+      errors: [{ path: "$", message: "Event must be an object." }],
+    };
+  }
+
+  validateBaseFields(value, issue);
+
+  if (typeof value.type === "string" && knownEventTypes.has(value.type)) {
+    if (isRecord(value.payload)) {
+      validatePayload(value.type as AgentUXEventType, value.payload, issue);
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return { ok: true, event: value as AgentUXEvent };
+}
+
+function validateBaseFields(event: Record<string, unknown>, issue: IssueSink): void {
+  if (event.protocol !== AGENT_UX_PROTOCOL) {
+    issue("$.protocol", "protocol must be agent-ux.");
+  }
+
+  if (typeof event.version !== "string" || !supportedVersions.has(event.version)) {
+    issue("$.version", "version must be a supported Agent UX protocol version.");
+  }
+
+  requiredNonEmptyString(event, "id", "$", issue);
+  requiredNonEmptyString(event, "runId", "$", issue);
+
+  if (typeof event.seq !== "number" || !Number.isInteger(event.seq) || event.seq < 0) {
+    issue("$.seq", "seq must be a non-negative integer.");
+  }
+
+  if (typeof event.type !== "string" || !knownEventTypes.has(event.type)) {
+    issue("$.type", "type must be a known Agent UX event type.");
+  }
+
+  if (!isNumber(event.ts)) {
+    issue("$.ts", "ts must be a number.");
+  }
+
+  optionalString(event, "threadId", "$", issue);
+  optionalString(event, "messageId", "$", issue);
+  optionalString(event, "parentId", "$", issue);
+  optionalEnum(event, "visibility", AGENT_UX_VISIBILITIES, "$", issue);
+
+  if (!isRecord(event.payload)) {
+    issue("$.payload", "payload must be an object.");
+  }
+}
+
+function validatePayload(
+  type: AgentUXEventType,
+  payload: Record<string, unknown>,
+  issue: IssueSink,
+): void {
+  switch (type) {
+    case "run.started":
+      // input is intentionally schema-free; adapters may pass any JSON-shaped prompt context.
+      optionalString(payload, "title", "$.payload", issue);
+      optionalRecord(payload, "metadata", "$.payload", issue);
+      break;
+    case "run.finished":
+      optionalUsage(payload, issue);
+      optionalRecord(payload, "metadata", "$.payload", issue);
+      break;
+    case "run.error":
+      requiredNonEmptyString(payload, "code", "$.payload", issue);
+      requiredEnum(payload, "category", RUN_ERROR_CATEGORIES, "$.payload", issue);
+      requiredBoolean(payload, "retryable", "$.payload", issue);
+      requiredString(payload, "userMessage", "$.payload", issue);
+      optionalString(payload, "developerMessage", "$.payload", issue);
+      // raw is intentionally schema-free for diagnostics and must not be rendered directly.
+      break;
+    case "step.started":
+      requiredNonEmptyString(payload, "stepId", "$.payload", issue);
+      requiredString(payload, "label", "$.payload", issue);
+      optionalEnum(payload, "kind", STEP_KINDS, "$.payload", issue);
+      break;
+    case "step.finished":
+      requiredNonEmptyString(payload, "stepId", "$.payload", issue);
+      requiredEnum(payload, "status", TERMINAL_STATUSES, "$.payload", issue);
+      optionalString(payload, "summary", "$.payload", issue);
+      break;
+    case "text.started":
+      requiredNonEmptyString(payload, "textId", "$.payload", issue);
+      requiredEnum(payload, "role", TEXT_ROLES, "$.payload", issue);
+      optionalEnum(payload, "format", TEXT_FORMATS, "$.payload", issue);
+      break;
+    case "text.delta":
+      requiredNonEmptyString(payload, "textId", "$.payload", issue);
+      requiredString(payload, "delta", "$.payload", issue);
+      break;
+    case "text.finished":
+      requiredNonEmptyString(payload, "textId", "$.payload", issue);
+      optionalString(payload, "finalText", "$.payload", issue);
+      break;
+    case "reasoning.status":
+      requiredNonEmptyString(payload, "reasoningId", "$.payload", issue);
+      requiredEnum(payload, "status", REASONING_STATUSES, "$.payload", issue);
+      optionalString(payload, "label", "$.payload", issue);
+      break;
+    case "reasoning.summary":
+      requiredNonEmptyString(payload, "reasoningId", "$.payload", issue);
+      requiredString(payload, "summary", "$.payload", issue);
+      optionalEnum(payload, "format", TEXT_FORMATS, "$.payload", issue);
+      break;
+    case "reasoning.finished":
+      requiredNonEmptyString(payload, "reasoningId", "$.payload", issue);
+      optionalBoolean(payload, "collapsedByDefault", "$.payload", issue);
+      break;
+    case "tool.call.started":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      requiredNonEmptyString(payload, "name", "$.payload", issue);
+      optionalString(payload, "title", "$.payload", issue);
+      optionalString(payload, "description", "$.payload", issue);
+      optionalEnum(payload, "safety", TOOL_CALL_SAFETY_LEVELS, "$.payload", issue);
+      break;
+    case "tool.call.args.delta":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      requiredString(payload, "delta", "$.payload", issue);
+      requiredEnum(payload, "format", TOOL_CALL_ARGS_FORMATS, "$.payload", issue);
+      break;
+    case "tool.call.awaiting_approval":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      requiredString(payload, "prompt", "$.payload", issue);
+      // argsPreview is intentionally schema-free because tools own their argument shape.
+      break;
+    case "tool.call.running":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      // args is intentionally schema-free because tools own their argument shape.
+      break;
+    case "tool.call.progress":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      requiredString(payload, "label", "$.payload", issue);
+      optionalNumber(payload, "current", "$.payload", issue);
+      optionalNumber(payload, "total", "$.payload", issue);
+      break;
+    case "tool.call.result":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      requiredPresent(payload, "result", "$.payload", issue);
+      optionalString(payload, "resultPreview", "$.payload", issue);
+      break;
+    case "tool.call.error":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      requiredNonEmptyString(payload, "code", "$.payload", issue);
+      requiredBoolean(payload, "retryable", "$.payload", issue);
+      requiredString(payload, "userMessage", "$.payload", issue);
+      optionalString(payload, "developerMessage", "$.payload", issue);
+      // raw is intentionally schema-free for diagnostics and must not be rendered directly.
+      break;
+    case "tool.call.finished":
+      requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
+      requiredEnum(payload, "status", TERMINAL_STATUSES, "$.payload", issue);
+      break;
+    case "state.snapshot":
+      requiredPresent(payload, "state", "$.payload", issue);
+      break;
+    case "state.patch":
+      requiredPresent(payload, "patch", "$.payload", issue);
+      requiredEnum(payload, "format", STATE_PATCH_FORMATS, "$.payload", issue);
+      break;
+    case "artifact.created":
+      requiredNonEmptyString(payload, "artifactId", "$.payload", issue);
+      requiredEnum(payload, "kind", ARTIFACT_KINDS, "$.payload", issue);
+      optionalString(payload, "title", "$.payload", issue);
+      optionalString(payload, "mimeType", "$.payload", issue);
+      optionalRecord(payload, "metadata", "$.payload", issue);
+      break;
+    case "artifact.delta":
+      requiredNonEmptyString(payload, "artifactId", "$.payload", issue);
+      requiredPresent(payload, "delta", "$.payload", issue);
+      optionalEnum(payload, "format", ARTIFACT_DELTA_FORMATS, "$.payload", issue);
+      break;
+    case "artifact.finished":
+      requiredNonEmptyString(payload, "artifactId", "$.payload", issue);
+      requiredEnum(payload, "status", TERMINAL_STATUSES, "$.payload", issue);
+      optionalString(payload, "uri", "$.payload", issue);
+      break;
+    case "heartbeat":
+      requiredNumber(payload, "serverTime", "$.payload", issue);
+      break;
+  }
+}
+
+function optionalUsage(payload: Record<string, unknown>, issue: IssueSink): void {
+  if (!hasOwn(payload, "usage")) {
+    return;
+  }
+
+  if (!isRecord(payload.usage)) {
+    issue("$.payload.usage", "usage must be an object.");
+    return;
+  }
+
+  optionalNumber(payload.usage, "inputTokens", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "outputTokens", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "reasoningTokens", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "totalTokens", "$.payload.usage", issue);
+}
+
+function requiredPresent(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (!hasOwn(record, key) || record[key] === undefined) {
+    issue(`${path}.${key}`, `${key} is required.`);
+  }
+}
+
+function requiredString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (typeof record[key] !== "string") {
+    issue(`${path}.${key}`, `${key} must be a string.`);
+  }
+}
+
+function requiredNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (typeof record[key] !== "string" || record[key].length === 0) {
+    issue(`${path}.${key}`, `${key} must be a non-empty string.`);
+  }
+}
+
+function optionalString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (hasOwn(record, key) && typeof record[key] !== "string") {
+    issue(`${path}.${key}`, `${key} must be a string when present.`);
+  }
+}
+
+function requiredNumber(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (!isNumber(record[key])) {
+    issue(`${path}.${key}`, `${key} must be a number.`);
+  }
+}
+
+function optionalNumber(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (hasOwn(record, key) && !isNumber(record[key])) {
+    issue(`${path}.${key}`, `${key} must be a number when present.`);
+  }
+}
+
+function requiredBoolean(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (typeof record[key] !== "boolean") {
+    issue(`${path}.${key}`, `${key} must be a boolean.`);
+  }
+}
+
+function optionalBoolean(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (hasOwn(record, key) && typeof record[key] !== "boolean") {
+    issue(`${path}.${key}`, `${key} must be a boolean when present.`);
+  }
+}
+
+function requiredEnum(
+  record: Record<string, unknown>,
+  key: string,
+  values: readonly string[],
+  path: string,
+  issue: IssueSink,
+): void {
+  if (typeof record[key] !== "string" || !values.includes(record[key])) {
+    issue(`${path}.${key}`, `${key} must be one of: ${values.join(", ")}.`);
+  }
+}
+
+function optionalEnum(
+  record: Record<string, unknown>,
+  key: string,
+  values: readonly string[],
+  path: string,
+  issue: IssueSink,
+): void {
+  if (hasOwn(record, key) && (typeof record[key] !== "string" || !values.includes(record[key]))) {
+    issue(`${path}.${key}`, `${key} must be one of: ${values.join(", ")} when present.`);
+  }
+}
+
+function optionalRecord(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (hasOwn(record, key) && !isRecord(record[key])) {
+    issue(`${path}.${key}`, `${key} must be an object when present.`);
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function hasOwn(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}

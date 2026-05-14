@@ -1,0 +1,51 @@
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+
+import { defineConfig, type Plugin } from "vite";
+
+const root = dirname(fileURLToPath(import.meta.url));
+
+function openRouterApiPlugin(): Plugin {
+  return {
+    name: "agent-ux-openrouter-api",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith("/api/runs")) {
+          next();
+          return;
+        }
+
+        void server.ssrLoadModule("/server/index.ts").then((module) => {
+          const handler = module.handleApiRequest as (
+            request: typeof req,
+            response: typeof res,
+          ) => Promise<boolean>;
+          return handler(req, res);
+        }).catch((error) => {
+          if (!res.headersSent) {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+          }
+          if (!res.writableEnded) {
+            const message = error instanceof Error ? error.message : "Unknown server error.";
+            res.end(JSON.stringify({ error: message }));
+          }
+        });
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  root,
+  plugins: [openRouterApiPlugin()],
+  server: {
+    host: "127.0.0.1",
+    port: 5177,
+    strictPort: false,
+  },
+  build: {
+    outDir: resolve(root, "dist"),
+    emptyOutDir: true,
+  },
+});

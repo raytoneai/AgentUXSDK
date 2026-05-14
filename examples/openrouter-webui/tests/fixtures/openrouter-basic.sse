@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl_mock","model":"meta-llama/llama-3.2-3b-instruct:free","choices":[{"index":0,"delta":{"role":"assistant"}}]}
+
+data: {"id":"chatcmpl_mock","model":"meta-llama/llama-3.2-3b-instruct:free","choices":[{"index":0,"delta":{"content":"Hello ","reasoning":"hidden reasoning must not leak","reasoning_details":[{"text":"hidden detail"}]}}]}
+
+data: {"id":"chatcmpl_mock","model":"meta-llama/llama-3.2-3b-instruct:free","choices":[{"index":0,"delta":{"content":"from OpenRouter."}}]}
+
+data: {"id":"chatcmpl_mock","model":"meta-llama/llama-3.2-3b-instruct:free","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}
+
+data: [DONE]
+

@@ -1,0 +1,24 @@
+{
+  "name": "@agent-ux/example-openrouter-webui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ../../tsconfig.json"
+  },
+  "dependencies": {
+    "@agent-ux/adapters-core": "file:../../packages/adapters-core",
+    "@agent-ux/protocol": "file:../../packages/protocol",
+    "@agent-ux/render-core": "file:../../packages/render-core",
+    "@agent-ux/runtime": "file:../../packages/runtime",
+    "@agent-ux/transport-sse": "file:../../packages/transport-sse"
+  },
+  "devDependencies": {
+    "@types/node": "^25.7.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.12",
+    "vitest": "^4.1.6"
+  }
+}

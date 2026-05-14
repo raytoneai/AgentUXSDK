@@ -1,0 +1,455 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  agentUXEventBuilders,
+  type AgentUXEventBuilderMeta,
+} from "@agent-ux/protocol";
+import {
+  replayAgentUXEvents,
+  type AgentUXMessageState,
+  type AgentUXRunState,
+  type AgentUXState,
+} from "@agent-ux/runtime";
+
+import {
+  createAgentUXViewModel,
+  defaultAgentUXRenderPolicy,
+  segmentAgentUXText,
+} from "../src/index";
+
+const meta = (seq: number, overrides: Partial<AgentUXEventBuilderMeta> = {}): AgentUXEventBuilderMeta => ({
+  id: `evt_${seq}`,
+  runId: "run_render",
+  seq,
+  ts: 1760000030000 + seq,
+  ...overrides,
+});
+
+describe("Agent UX render-core view model", () => {
+  it("derives status, visible messages, active tools, timeline, and errors from runtime state", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), { title: "Render" }),
+      agentUXEventBuilders.reasoningStatus(meta(2), {
+        reasoningId: "rsn_1",
+        status: "planning",
+        label: "Planning",
+      }),
+      agentUXEventBuilders.toolCallStarted(meta(3), {
+        toolCallId: "tool_1",
+        name: "search",
+        title: "Search",
+      }),
+      agentUXEventBuilders.textStarted(meta(4, { messageId: "msg_1" }), {
+        textId: "txt_1",
+        role: "assistant",
+      }),
+      agentUXEventBuilders.textDelta(meta(5, { messageId: "msg_1" }), {
+        textId: "txt_1",
+        delta: "Hello render core",
+      }),
+      agentUXEventBuilders.artifactCreated(meta(6), {
+        artifactId: "art_1",
+        kind: "code",
+        title: "Result file",
+      }),
+      agentUXEventBuilders.toolCallRunning(meta(7), {
+        toolCallId: "tool_1",
+        args: { query: "agent ux" },
+      }),
+      agentUXEventBuilders.runError(meta(8), {
+        code: "MODEL_ERROR",
+        category: "model",
+        retryable: true,
+        userMessage: "The model failed.",
+        developerMessage: "Provider timeout.",
+      }),
+    ]);
+
+    const viewModel = createAgentUXViewModel(state);
+
+    expect(viewModel).toMatchObject({
+      runId: "run_render",
+      title: "Render",
+      status: "error",
+      visibleMessages: [
+        {
+          kind: "message",
+          id: "msg_1",
+          text: "Hello render core",
+          streaming: true,
+        },
+      ],
+      activeTools: [
+        {
+          kind: "tool",
+          id: "tool_1",
+          title: "Search",
+          status: "running",
+          open: true,
+        },
+      ],
+      errors: [
+        {
+          kind: "error",
+          id: "error:run:MODEL_ERROR:1760000030008",
+          message: "The model failed.",
+          retryable: true,
+        },
+      ],
+    });
+    expect(viewModel.timeline.map((item) => `${item.kind}:${item.id}`)).toEqual([
+      "reasoning:rsn_1",
+      "tool:tool_1",
+      "message:msg_1",
+      "artifact:art_1",
+      "error:error:run:MODEL_ERROR:1760000030008",
+    ]);
+  });
+
+  it("sorts timeline items deterministically when timestamps tie", () => {
+    const messageA: AgentUXMessageState = {
+      messageId: "msg_a",
+      role: "assistant",
+      status: "finished",
+      text: "A",
+      visibleText: "A",
+      format: "plain",
+      textIds: ["txt_a"],
+      createdAt: 10,
+      updatedAt: 10,
+      finishedAt: 10,
+    };
+    const messageB: AgentUXMessageState = {
+      ...messageA,
+      messageId: "msg_b",
+      text: "B",
+      visibleText: "B",
+      textIds: ["txt_b"],
+    };
+    const state = {
+      activeRunId: "run_render",
+      runs: {
+        run_render: {
+          runId: "run_render",
+          status: "running",
+          lastSeq: 1,
+          messages: {
+            msg_b: messageB,
+            msg_a: messageA,
+          },
+          texts: {},
+          steps: {},
+          reasoning: {},
+          tools: {},
+          artifacts: {},
+          errors: [],
+          statePatches: [],
+          ordering: { gaps: [], droppedEvents: [], lateEvents: [] },
+        } satisfies AgentUXRunState,
+      },
+    } satisfies AgentUXState;
+
+    expect(createAgentUXViewModel(state).timeline.map((item) => item.id)).toEqual([
+      "msg_a",
+      "msg_b",
+    ]);
+  });
+
+  it("filters developer, debug, and hidden records by default", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.textStarted(meta(2, { messageId: "msg_user" }), {
+        textId: "txt_user",
+        role: "assistant",
+        format: "plain",
+      }),
+      agentUXEventBuilders.textDelta(meta(3, { messageId: "msg_user" }), {
+        textId: "txt_user",
+        delta: "User visible",
+      }),
+      agentUXEventBuilders.textStarted(meta(4, { messageId: "msg_hidden", visibility: "hidden" }), {
+        textId: "txt_hidden",
+        role: "assistant",
+        format: "plain",
+      }),
+      agentUXEventBuilders.textDelta(meta(5, { messageId: "msg_hidden", visibility: "hidden" }), {
+        textId: "txt_hidden",
+        delta: "Hidden",
+      }),
+      agentUXEventBuilders.textStarted(meta(6, { messageId: "msg_dev", visibility: "developer" }), {
+        textId: "txt_dev",
+        role: "assistant",
+        format: "plain",
+      }),
+      agentUXEventBuilders.textDelta(meta(7, { messageId: "msg_dev", visibility: "developer" }), {
+        textId: "txt_dev",
+        delta: "Developer",
+      }),
+      agentUXEventBuilders.textStarted(meta(8, { messageId: "msg_debug", visibility: "debug" }), {
+        textId: "txt_debug",
+        role: "assistant",
+        format: "plain",
+      }),
+      agentUXEventBuilders.textDelta(meta(9, { messageId: "msg_debug", visibility: "debug" }), {
+        textId: "txt_debug",
+        delta: "Debug",
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(state).visibleMessages.map((message) => message.id)).toEqual([
+      "msg_user",
+    ]);
+    expect(
+      createAgentUXViewModel(state, {
+        policy: { visibility: { show: "developer" } },
+      }).visibleMessages.map((message) => message.id),
+    ).toEqual(["msg_user", "msg_dev"]);
+    expect(
+      createAgentUXViewModel(state, {
+        policy: { visibility: { show: "debug" } },
+      }).visibleMessages.map((message) => message.id),
+    ).toEqual(["msg_user", "msg_dev", "msg_debug"]);
+  });
+
+  it("applies reasoning collapse policy", () => {
+    const runningState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningStatus(meta(2), {
+        reasoningId: "rsn_1",
+        status: "checking",
+        label: "Checking",
+      }),
+    ]);
+    const finishedState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningStatus(meta(2), {
+        reasoningId: "rsn_1",
+        status: "checking",
+        label: "Checking",
+      }),
+      agentUXEventBuilders.reasoningFinished(meta(3), { reasoningId: "rsn_1" }),
+    ]);
+
+    expect(createAgentUXViewModel(runningState).timeline[0]).toMatchObject({
+      kind: "reasoning",
+      id: "rsn_1",
+      open: true,
+    });
+    expect(createAgentUXViewModel(finishedState).timeline[0]).toMatchObject({
+      kind: "reasoning",
+      id: "rsn_1",
+      open: false,
+    });
+    expect(
+      createAgentUXViewModel(finishedState, {
+        policy: { reasoning: { collapseWhenDone: false } },
+      }).timeline[0],
+    ).toMatchObject({
+      kind: "reasoning",
+      id: "rsn_1",
+      open: true,
+    });
+  });
+
+  it("keeps reasoning status lighter than summary and debug modes", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningStatus(meta(2), {
+        reasoningId: "rsn_1",
+        status: "checking",
+        label: "Checking constraints",
+      }),
+      agentUXEventBuilders.reasoningSummary(meta(3), {
+        reasoningId: "rsn_1",
+        summary: "Checked protocol and runtime boundaries.",
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(state).timeline[0]).toMatchObject({
+      kind: "reasoning",
+      label: "Checking constraints",
+      summary: undefined,
+    });
+    expect(
+      createAgentUXViewModel(state, {
+        policy: { reasoning: { show: "summary" } },
+      }).timeline[0],
+    ).toMatchObject({
+      kind: "reasoning",
+      label: "Checking constraints",
+      summary: "Checked protocol and runtime boundaries.",
+    });
+    expect(
+      createAgentUXViewModel(state, {
+        policy: { reasoning: { show: "debug" } },
+      }).timeline[0],
+    ).toMatchObject({
+      kind: "reasoning",
+      label: "Checking constraints",
+      summary: "Checked protocol and runtime boundaries.",
+    });
+  });
+
+  it("does not synthesize stalled status without runtime state support", () => {
+    const state = replayAgentUXEvents([agentUXEventBuilders.runStarted(meta(1), {})]);
+
+    expect(
+      createAgentUXViewModel({
+        ...state,
+        connection: { status: "stalled", lastEventAt: 1760000030001 } as never,
+      }).status,
+    ).toBe("running");
+  });
+
+  it("maps tool approval, result, and error states into render-safe items", () => {
+    const approvalState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.toolCallStarted(meta(2), {
+        toolCallId: "tool_approval",
+        name: "shell",
+      }),
+      agentUXEventBuilders.toolCallAwaitingApproval(meta(3), {
+        toolCallId: "tool_approval",
+        prompt: "Run command?",
+        argsPreview: "npm test",
+      }),
+    ]);
+    const resultState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.toolCallStarted(meta(2), {
+        toolCallId: "tool_result",
+        name: "search",
+      }),
+      agentUXEventBuilders.toolCallResult(meta(3), {
+        toolCallId: "tool_result",
+        result: { rows: [{ id: 1 }] },
+        resultPreview: "1 row",
+      }),
+    ]);
+    const errorState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.toolCallStarted(meta(2), {
+        toolCallId: "tool_error",
+        name: "search",
+      }),
+      agentUXEventBuilders.toolCallError(meta(3), {
+        toolCallId: "tool_error",
+        code: "TOOL_ERROR",
+        retryable: false,
+        userMessage: "Search failed.",
+        developerMessage: "Bad status.",
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(approvalState).timeline[0]).toMatchObject({
+      kind: "tool",
+      id: "tool_approval",
+      status: "awaiting_approval",
+      approval: { prompt: "Run command?", argsPreview: "npm test" },
+      preview: "npm test",
+    });
+    expect(createAgentUXViewModel(resultState).timeline[0]).toMatchObject({
+      kind: "tool",
+      id: "tool_result",
+      status: "success",
+      preview: "1 row",
+      open: true,
+    });
+    expect(createAgentUXViewModel(errorState).timeline[0]).toMatchObject({
+      kind: "tool",
+      id: "tool_error",
+      status: "error",
+      preview: "Search failed.",
+      open: true,
+    });
+  });
+
+  it("shows user-safe errors by default and developer details in debug policy", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.runError(meta(2), {
+        code: "MODEL_ERROR",
+        category: "model",
+        retryable: true,
+        userMessage: "The model failed.",
+        developerMessage: "Provider timeout.",
+        raw: { status: 504 },
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(state).errors[0]).toEqual({
+      kind: "error",
+      id: "error:run:MODEL_ERROR:1760000030002",
+      message: "The model failed.",
+      retryable: true,
+      code: "MODEL_ERROR",
+      source: "run",
+      createdAt: 1760000030002,
+    });
+    expect(
+      createAgentUXViewModel(state, {
+        policy: { error: { showDeveloperMessage: true, showRawError: true } },
+      }).errors[0],
+    ).toMatchObject({
+      message: "Provider timeout.",
+      userMessage: "The model failed.",
+      raw: { status: 504 },
+    });
+  });
+
+  it("segments unclosed code fences without breaking message view models", () => {
+    const text = "Before\n```ts\nconst value = 1;";
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.textStarted(meta(2, { messageId: "msg_code" }), {
+        textId: "txt_code",
+        role: "assistant",
+      }),
+      agentUXEventBuilders.textDelta(meta(3, { messageId: "msg_code" }), {
+        textId: "txt_code",
+        delta: text,
+      }),
+    ]);
+
+    expect(segmentAgentUXText(text)).toEqual([
+      { kind: "text", text: "Before\n" },
+      { kind: "code", text: "const value = 1;", language: "ts", stable: false },
+    ]);
+    expect(createAgentUXViewModel(state).visibleMessages[0]).toMatchObject({
+      id: "msg_code",
+      text,
+      segments: [
+        { kind: "text", text: "Before\n" },
+        { kind: "code", text: "const value = 1;", language: "ts", stable: false },
+      ],
+    });
+  });
+
+  it("keeps render-core independent from transport, provider adapters, and UI frameworks", () => {
+    const packageJsonPath = fileURLToPath(new URL("../package.json", import.meta.url));
+    const indexPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+    const runtimeIndexPath = fileURLToPath(
+      new URL("../../runtime/src/index.ts", import.meta.url),
+    );
+    const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+    const dependencies = Object.keys(packageJson.dependencies ?? {});
+    const source = readFileSync(indexPath, "utf8");
+    const runtimeSource = readFileSync(runtimeIndexPath, "utf8");
+
+    expect(defaultAgentUXRenderPolicy).toMatchObject({
+      reasoning: { show: "status" },
+      tool: { showArgs: "safe" },
+    });
+    expect(dependencies).not.toContain("@agent-ux/transport-sse");
+    expect(dependencies.some((name) => name.startsWith("@agent-ux/adapters"))).toBe(false);
+    expect(dependencies).not.toEqual(expect.arrayContaining(["react", "vue", "svelte", "next"]));
+    expect(source).not.toMatch(/@agent-ux\/transport-sse|@agent-ux\/adapters|react|vue|svelte|next/);
+    expect(runtimeSource).not.toMatch(/export type AgentUXRenderPolicy/);
+    expect(runtimeSource).not.toMatch(/renderPolicy\?/);
+  });
+});

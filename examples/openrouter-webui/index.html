@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent UX OpenRouter WebUI</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="run-panel" aria-labelledby="app-title">
+        <header class="topbar">
+          <div>
+            <h1 id="app-title">Agent UX OpenRouter WebUI</h1>
+            <p>Canonical stream test bench</p>
+          </div>
+          <div id="connection-status" class="status-pill">Idle</div>
+        </header>
+
+        <form id="run-form" class="composer">
+          <label for="prompt-input">Prompt</label>
+          <textarea id="prompt-input" rows="5" autocomplete="off">Explain how Agent UX canonical events protect UI code from provider stream churn.</textarea>
+
+          <label for="model-input">Model</label>
+          <input id="model-input" value="deepseek/deepseek-v4-flash" autocomplete="off" />
+
+          <div class="button-row">
+            <button id="run-button" type="submit">Run</button>
+            <button id="stop-button" type="button" disabled>Stop</button>
+            <button id="resume-button" type="button" disabled>Resume</button>
+          </div>
+        </form>
+
+        <section class="status-grid" aria-label="Run state">
+          <div>
+            <span>Run</span>
+            <strong id="run-status">idle</strong>
+          </div>
+          <div>
+            <span>Last seq</span>
+            <strong id="last-seq">-</strong>
+          </div>
+          <div>
+            <span>Run id</span>
+            <strong id="run-id">-</strong>
+          </div>
+        </section>
+
+        <section id="error-area" class="error-area" hidden></section>
+
+        <section class="output-panel" aria-live="polite" aria-label="Assistant output">
+          <div id="timeline" class="timeline empty">No messages</div>
+        </section>
+      </section>
+
+      <aside class="side-panel">
+        <section>
+          <h2>Reasoning</h2>
+          <div id="reasoning-state" class="empty-state">No public reasoning state</div>
+        </section>
+        <section>
+          <h2>Tools</h2>
+          <div id="tool-state" class="empty-state">No tool calls</div>
+        </section>
+        <section>
+          <h2>Artifacts</h2>
+          <div id="artifact-state" class="empty-state">No artifacts</div>
+        </section>
+        <details class="debug-panel">
+          <summary>Canonical events</summary>
+          <pre id="event-log"></pre>
+        </details>
+      </aside>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

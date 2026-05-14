@@ -1,0 +1,10 @@
+{"kind":"run_started","title":"Adapter core mock"}
+{"kind":"reasoning_status","status":"thinking","label":"Checking context","raw":"hidden chain of thought must not leak"}
+{"kind":"text_delta","delta":"Hello "}
+{"kind":"text_delta","delta":"world"}
+{"kind":"tool_started","toolCallId":"tool_search","name":"search"}
+{"kind":"tool_args_delta","toolCallId":"tool_search","delta":"{\"query\":"}
+{"kind":"tool_args_delta","toolCallId":"tool_search","delta":"\"agent ux\"}"}
+{"kind":"tool_running","toolCallId":"tool_search"}
+{"kind":"usage","inputTokens":3,"outputTokens":5,"totalTokens":8}
+{"kind":"unknown","raw":{"provider":"mock","secret":"ignored raw chunk"}}

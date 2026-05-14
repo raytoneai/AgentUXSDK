@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+
+import * as adaptersAnthropic from "@agent-ux/adapters-anthropic";
+import * as adaptersCore from "@agent-ux/adapters-core";
+import * as adaptersGemini from "@agent-ux/adapters-gemini";
+import * as adaptersLangChain from "@agent-ux/adapters-langchain";
+import * as adaptersOpenAI from "@agent-ux/adapters-openai";
+import * as protocol from "@agent-ux/protocol";
+import * as renderCore from "@agent-ux/render-core";
+import * as runtime from "@agent-ux/runtime";
+import * as transportSSE from "@agent-ux/transport-sse";
+
+describe("package entrypoints", () => {
+  it("imports every core package entrypoint", () => {
+    expect(protocol).toBeDefined();
+    expect(transportSSE).toBeDefined();
+    expect(runtime).toBeDefined();
+    expect(renderCore).toBeDefined();
+    expect(adaptersCore).toBeDefined();
+    expect(adaptersOpenAI).toBeDefined();
+    expect(adaptersAnthropic).toBeDefined();
+    expect(adaptersGemini).toBeDefined();
+    expect(adaptersLangChain).toBeDefined();
+  });
+});
