@@ -136,6 +136,22 @@ input {
   padding: 0 12px;
 }
 
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.toggle-row {
+  display: inline-flex;
+  width: max-content;
+  max-width: 100%;
+  gap: 8px;
+  align-items: center;
+  color: var(--text);
+}
+
 textarea:focus,
 input:focus {
   border-color: var(--accent);

@@ -45,6 +45,7 @@ describe("terminal text lifecycle integration", () => {
       "text.finished",
       "run.error",
     ]);
+    expect(events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5]);
     expect(viewModel.status).toBe("error");
     expect(viewModel.visibleMessages).toHaveLength(1);
     expect(viewModel.visibleMessages[0]).toMatchObject({

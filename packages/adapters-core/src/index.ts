@@ -122,7 +122,15 @@ export type ToolCallArgsParseResult =
 
 export type NormalizeAgentUXAdapterChunksOptions = {
   synthesizeRunStarted?: boolean;
+  /**
+   * @deprecated Use finishOpenTextOnRunTerminal. This legacy alias now applies to
+   * both run.finished and run.error terminal chunks.
+   */
   finishOpenTextOnRunFinished?: boolean;
+  /**
+   * When true, synthesized open text items are closed before run.finished or
+   * run.error is emitted. Defaults to true.
+   */
   finishOpenTextOnRunTerminal?: boolean;
   defaultTextFormat?: TextFormat;
   onUnknownChunk?: (chunk: AgentUXAdapterUnknownChunk) => void;

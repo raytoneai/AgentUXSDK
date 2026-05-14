@@ -339,6 +339,45 @@ describe("adapter core", () => {
     });
   });
 
+  it("finishes every open text before terminal run.error events", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      normalizeAgentUXAdapterChunks(
+        [
+          {
+            type: "text.delta",
+            payload: { textId: "txt_first", delta: "First partial" },
+          },
+          {
+            type: "text.delta",
+            payload: { textId: "txt_second", delta: "Second partial" },
+          },
+          {
+            type: "run.error",
+            payload: normalizeAgentUXAdapterError(new Error("failure")),
+          },
+        ],
+        {
+          runId: "run_error_after_multiple_texts",
+          now: () => 1760000000000,
+        },
+      ),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "text.started",
+      "text.delta",
+      "text.started",
+      "text.delta",
+      "text.finished",
+      "text.finished",
+      "run.error",
+    ]);
+    expect(
+      events.filter((event) => event.type === "text.finished").map((event) => event.payload),
+    ).toEqual([{ textId: "txt_first" }, { textId: "txt_second" }]);
+  });
+
   it("omits undefined optional fields from helper payloads", async () => {
     const events = await collectAgentUXAdapterEvents(
       normalizeAgentUXAdapterChunks(

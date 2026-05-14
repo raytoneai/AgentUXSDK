@@ -26,6 +26,8 @@ Open the URL printed by Vite. The default model is `deepseek/deepseek-v4-flash`.
 
 `OPENROUTER_API_KEY` is read only by the local server middleware. Browser code never calls OpenRouter directly and never receives the key.
 
+Enable `Demo tool` in the UI to send a forced OpenRouter function tool call. The local adapter maps the provider `tool_calls` stream into canonical `tool.call.*` events and executes the built-in demo lookup tool so the Tools panel and canonical event log can be inspected without adding a separate tool backend. If a tool call is not executed by this example, `tool.call.awaiting_approval` is the terminal tool state; production apps would render an approval control and then emit tool result events. If a model rejects `tool_choice`, switch to an OpenRouter model with tool-call support.
+
 Resume support is development-only: the server keeps a small in-memory replay buffer keyed by `runId`, accepts `Last-Event-ID` or `afterSeq`, and replays canonical events with `seq > afterSeq`. The buffer is not persistent and is cleared when the dev server restarts.
 
 Optional OpenRouter attribution headers can be set with `OPENROUTER_HTTP_REFERER` and `OPENROUTER_APP_TITLE`.

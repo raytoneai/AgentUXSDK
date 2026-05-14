@@ -25,14 +25,21 @@ import {
   resolveAfterSeq,
 } from "../server/index";
 import {
+  DEMO_OPENROUTER_TOOL_CHOICE,
+  DEMO_OPENROUTER_TOOLS,
   DEFAULT_OPENROUTER_MODEL,
   parseOpenRouterChatCompletionSSE,
+  streamOpenRouterChatCompletions,
   stringToAsyncChunks,
 } from "../server/openrouter";
 
 const fixturePath = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "fixtures/openrouter-basic.sse",
+);
+const toolFixturePath = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixtures/openrouter-tool-call.sse",
 );
 
 async function collect<T>(input: AsyncIterable<T> | Iterable<T>): Promise<T[]> {
@@ -46,6 +53,12 @@ async function collect<T>(input: AsyncIterable<T> | Iterable<T>): Promise<T[]> {
 async function loadFixtureChunks() {
   return collect(parseOpenRouterChatCompletionSSE(
     stringToAsyncChunks(readFileSync(fixturePath, "utf8")),
+  ));
+}
+
+async function loadToolFixtureChunks() {
+  return collect(parseOpenRouterChatCompletionSSE(
+    stringToAsyncChunks(readFileSync(toolFixturePath, "utf8")),
   ));
 }
 
@@ -64,6 +77,164 @@ describe("openrouter-webui example", () => {
     ]);
     expect(JSON.stringify(normalized)).not.toContain("hidden reasoning");
     expect(JSON.stringify(normalized)).not.toContain("reasoning_details");
+  });
+
+  it("maps OpenRouter tool calls into canonical tool events", async () => {
+    const chunks = await loadToolFixtureChunks();
+    const normalized = await collect(toOpenRouterNormalizedAdapterChunks(chunks, {
+      model: DEFAULT_OPENROUTER_MODEL,
+      executeDemoTools: true,
+    }));
+
+    expect(normalized.map((chunk) => chunk.type)).toEqual([
+      "run.started",
+      "tool.call.started",
+      "tool.call.args.delta",
+      "tool.call.args.delta",
+      "tool.call.running",
+      "tool.call.result",
+      "tool.call.finished",
+      "run.finished",
+    ]);
+    expect(normalized.find((chunk) => chunk.type === "tool.call.started")?.payload).toMatchObject({
+      toolCallId: "call_demo_lookup",
+      name: "lookup_agent_ux_note",
+      title: "lookup_agent_ux_note",
+    });
+    expect(normalized.find((chunk) => chunk.type === "tool.call.running")?.payload).toEqual({
+      toolCallId: "call_demo_lookup",
+      args: { query: "tool events" },
+    });
+    expect(normalized.find((chunk) => chunk.type === "tool.call.result")?.payload).toMatchObject({
+      toolCallId: "call_demo_lookup",
+      resultPreview: "Demo note for tool events",
+    });
+  });
+
+  it("maps unsupported OpenRouter tool calls into awaiting approval", async () => {
+    const chunks = await loadToolFixtureChunks();
+    const normalized = await collect(toOpenRouterNormalizedAdapterChunks(chunks, {
+      model: DEFAULT_OPENROUTER_MODEL,
+      executeDemoTools: false,
+    }));
+
+    expect(normalized.map((chunk) => chunk.type)).toEqual([
+      "run.started",
+      "tool.call.started",
+      "tool.call.args.delta",
+      "tool.call.args.delta",
+      "tool.call.awaiting_approval",
+      "run.finished",
+    ]);
+    expect(normalized.find((chunk) => chunk.type === "tool.call.awaiting_approval")?.payload)
+      .toEqual({
+        toolCallId: "call_demo_lookup",
+        prompt: "Tool call is ready for application execution.",
+        argsPreview: { query: "tool events" },
+      });
+    expect(normalized.some((chunk) => chunk.type === "tool.call.running")).toBe(false);
+    expect(normalized.some((chunk) => chunk.type === "tool.call.result")).toBe(false);
+    expect(normalized.some((chunk) => chunk.type === "tool.call.finished")).toBe(false);
+  });
+
+  it("emits canonical tool errors when the demo tool executor fails", async () => {
+    const chunks = await loadToolFixtureChunks();
+    const normalized = await collect(toOpenRouterNormalizedAdapterChunks(chunks, {
+      model: DEFAULT_OPENROUTER_MODEL,
+      executeDemoTools: true,
+      demoToolExecutor: () => {
+        throw new Error("demo executor failed");
+      },
+    }));
+
+    expect(normalized.map((chunk) => chunk.type)).toEqual([
+      "run.started",
+      "tool.call.started",
+      "tool.call.args.delta",
+      "tool.call.args.delta",
+      "tool.call.running",
+      "tool.call.error",
+      "tool.call.finished",
+      "run.finished",
+    ]);
+    expect(normalized.find((chunk) => chunk.type === "tool.call.error")?.payload)
+      .toMatchObject({
+        toolCallId: "call_demo_lookup",
+        code: "DEMO_TOOL_ERROR",
+        retryable: false,
+        userMessage: "The demo tool failed.",
+        developerMessage: "demo executor failed",
+      });
+    expect(normalized.find((chunk) => chunk.type === "tool.call.finished")?.payload).toEqual({
+      toolCallId: "call_demo_lookup",
+      status: "error",
+    });
+  });
+
+  it("sends the demo tool schema to OpenRouter when tools are enabled", async () => {
+    let requestBody: unknown;
+    const chunks = await collect(streamOpenRouterChatCompletions({
+      apiKey: "test-key",
+      model: DEFAULT_OPENROUTER_MODEL,
+      messages: [{ role: "user", content: "use the demo tool" }],
+      tools: DEMO_OPENROUTER_TOOLS,
+      toolChoice: DEMO_OPENROUTER_TOOL_CHOICE,
+      fetchFn: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        requestBody = JSON.parse(String(init?.body ?? "{}"));
+        return new Response("data: [DONE]\n\n", { status: 200 });
+      }) as typeof fetch,
+    }));
+
+    expect(chunks).toEqual([]);
+    expect(requestBody).toMatchObject({
+      model: DEFAULT_OPENROUTER_MODEL,
+      tools: DEMO_OPENROUTER_TOOLS,
+      tool_choice: DEMO_OPENROUTER_TOOL_CHOICE,
+    });
+  });
+
+  it("passes the demo tool flag from the API request into the OpenRouter request", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const request = new FakeRequest({
+      prompt: "use the demo tool",
+      model: DEFAULT_OPENROUTER_MODEL,
+      demoTool: true,
+    });
+    const response = new FakeResponse();
+    let requestBody: unknown;
+    let resolveFetchCalled: () => void = () => {};
+    const fetchCalled = new Promise<void>((resolve) => {
+      resolveFetchCalled = resolve;
+    });
+
+    process.env.OPENROUTER_API_KEY = "test-key";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBody = JSON.parse(String(init?.body ?? "{}"));
+      resolveFetchCalled();
+      return new Response("data: [DONE]\n\n", { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      await handleApiRequest(
+        request as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await fetchCalled;
+
+      expect(requestBody).toMatchObject({
+        model: DEFAULT_OPENROUTER_MODEL,
+        tools: DEMO_OPENROUTER_TOOLS,
+        tool_choice: DEMO_OPENROUTER_TOOL_CHOICE,
+      });
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("streams canonical events through SSE into runtime and render-core view model", async () => {
@@ -111,6 +282,51 @@ describe("openrouter-webui example", () => {
     expect(viewModel.status).toBe("finished");
     expect(viewModel.visibleMessages).toHaveLength(1);
     expect(viewModel.visibleMessages[0].text).toBe("Hello from OpenRouter.");
+  });
+
+  it("streams OpenRouter tool calls through SSE into runtime and render-core view model", async () => {
+    const chunks = await loadToolFixtureChunks();
+    const events = await collect(streamOpenRouterAgentUXEvents(
+      chunks,
+      {
+        runId: "run_openrouter_tool_fixture",
+        now: () => 1760000080000,
+      },
+      { model: DEFAULT_OPENROUTER_MODEL, executeDemoTools: true },
+    ));
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "tool.call.started",
+      "tool.call.args.delta",
+      "tool.call.args.delta",
+      "tool.call.running",
+      "tool.call.result",
+      "tool.call.finished",
+      "run.finished",
+    ]);
+    expect(events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+
+    const sse = `${encodeSSEHeartbeat(1760000080000)}${events.map(encodeSSEEvent).join("")}`;
+    const records = parseSSEStream(sse);
+    const runtime = createAgentUXRuntime();
+
+    for (const record of records) {
+      if (record.kind === "event") {
+        runtime.dispatch(record.event);
+      }
+    }
+
+    const viewModel = createAgentUXViewModel(runtime.getState());
+    expect(viewModel.status).toBe("finished");
+    expect(viewModel.timeline.map((item) => `${item.kind}:${item.id}`)).toContain(
+      "tool:call_demo_lookup",
+    );
+    expect(viewModel.timeline.find((item) => item.kind === "tool")).toMatchObject({
+      status: "success",
+      preview: "Demo note for tool events",
+    });
   });
 
   it("emits a canonical auth error when OPENROUTER_API_KEY is missing", async () => {

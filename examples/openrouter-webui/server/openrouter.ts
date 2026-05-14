@@ -5,6 +5,51 @@ export type OpenRouterChatMessage = {
   content: string;
 };
 
+export type OpenRouterChatCompletionTool = {
+  type: "function";
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+};
+
+export type OpenRouterToolChoice =
+  | "auto"
+  | "none"
+  | {
+      type: "function";
+      function: { name: string };
+    };
+
+export const DEMO_OPENROUTER_TOOL_NAME = "lookup_agent_ux_note";
+
+export const DEMO_OPENROUTER_TOOLS: OpenRouterChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: DEMO_OPENROUTER_TOOL_NAME,
+      description: "Look up a short public note about Agent UX SDK event handling.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          query: {
+            type: "string",
+            description: "The Agent UX topic to look up.",
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+];
+
+export const DEMO_OPENROUTER_TOOL_CHOICE: OpenRouterToolChoice = {
+  type: "function",
+  function: { name: DEMO_OPENROUTER_TOOL_NAME },
+};
+
 export type OpenRouterUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
@@ -26,6 +71,15 @@ export type OpenRouterChatCompletionChunk = {
     delta?: {
       role?: string;
       content?: string;
+      tool_calls?: Array<{
+        index?: number;
+        id?: string;
+        type?: string;
+        function?: {
+          name?: string;
+          arguments?: string;
+        };
+      }>;
       reasoning?: unknown;
       reasoning_details?: unknown;
       [key: string]: unknown;
@@ -43,6 +97,8 @@ export type OpenRouterChatStreamOptions = {
   appTitle?: string;
   signal?: AbortSignal;
   fetchFn?: typeof fetch;
+  tools?: OpenRouterChatCompletionTool[];
+  toolChoice?: OpenRouterToolChoice;
 };
 
 export class OpenRouterRequestError extends Error {
@@ -75,18 +131,24 @@ export async function* streamOpenRouterChatCompletions(
     headers["X-OpenRouter-Title"] = options.appTitle;
   }
 
+  const body: Record<string, unknown> = {
+    model: options.model,
+    messages: options.messages,
+    stream: true,
+    stream_options: {
+      include_usage: true,
+    },
+  };
+  if (options.tools && options.tools.length > 0) {
+    body.tools = options.tools;
+    body.tool_choice = options.toolChoice ?? "auto";
+  }
+
   const response = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers,
     signal: options.signal,
-    body: JSON.stringify({
-      model: options.model,
-      messages: options.messages,
-      stream: true,
-      stream_options: {
-        include_usage: true,
-      },
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {

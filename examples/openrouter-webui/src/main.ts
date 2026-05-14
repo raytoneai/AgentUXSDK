@@ -15,6 +15,7 @@ import "./app.css";
 const form = byId<HTMLFormElement>("run-form");
 const promptInput = byId<HTMLTextAreaElement>("prompt-input");
 const modelInput = byId<HTMLInputElement>("model-input");
+const demoToolInput = byId<HTMLInputElement>("demo-tool-input");
 const runButton = byId<HTMLButtonElement>("run-button");
 const stopButton = byId<HTMLButtonElement>("stop-button");
 const resumeButton = byId<HTMLButtonElement>("resume-button");
@@ -115,6 +116,7 @@ async function startRun(options: { resume: boolean }): Promise<void> {
         : {
           prompt: promptInput.value,
           model: modelInput.value,
+          demoTool: demoToolInput.checked,
         }),
       signal: abortController.signal,
     });
@@ -245,7 +247,9 @@ function renderSideState(items: AgentUXTimelineItem[]): void {
     : reasoning.map((item) => `${item.status}: ${item.summary ?? item.label ?? item.id}`).join("\n");
   toolState.textContent = tools.length === 0
     ? "No tool calls"
-    : tools.map((item) => `${item.title}: ${item.status}`).join("\n");
+    : tools
+      .map((item) => `${item.title}: ${item.status}${item.preview ? ` - ${item.preview}` : ""}`)
+      .join("\n");
   artifactState.textContent = artifacts.length === 0
     ? "No artifacts"
     : artifacts.map((item) => `${item.title ?? item.id}: ${item.status}`).join("\n");

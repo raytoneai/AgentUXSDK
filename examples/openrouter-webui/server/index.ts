@@ -21,6 +21,8 @@ import {
   streamOpenRouterAgentUXEvents,
 } from "./agentux-stream";
 import {
+  DEMO_OPENROUTER_TOOL_CHOICE,
+  DEMO_OPENROUTER_TOOLS,
   DEFAULT_OPENROUTER_MODEL,
   streamOpenRouterChatCompletions,
   type OpenRouterChatMessage,
@@ -36,6 +38,7 @@ export type RunRequestBody = {
   model?: unknown;
   runId?: unknown;
   afterSeq?: unknown;
+  demoTool?: unknown;
 };
 
 export type OpenRouterExampleEnv = {
@@ -84,6 +87,7 @@ export async function handleApiRequest(
   const requestedRunId = stringValue(url.searchParams.get("runId")) ?? stringValue(body.runId);
   const prompt = stringValue(body.prompt);
   const model = stringValue(body.model) ?? loadOpenRouterEnv().model;
+  const demoTool = booleanValue(body.demoTool);
 
   if (requestedRunId && !prompt) {
     const session = sessions.get(requestedRunId);
@@ -115,6 +119,7 @@ export async function handleApiRequest(
     referer: env.referer,
     appTitle: env.appTitle,
     messages: [{ role: "user", content: prompt }],
+    demoTool,
   });
 
   return true;
@@ -254,6 +259,7 @@ function startOpenRouterRun(
     messages: OpenRouterChatMessage[];
     referer?: string;
     appTitle?: string;
+    demoTool?: boolean;
   },
 ): void {
   if (session.started) {
@@ -279,9 +285,11 @@ function startOpenRouterRun(
           referer: options.referer,
           appTitle: options.appTitle,
           signal: abortController?.signal,
+          tools: options.demoTool ? DEMO_OPENROUTER_TOOLS : undefined,
+          toolChoice: options.demoTool ? DEMO_OPENROUTER_TOOL_CHOICE : undefined,
         }),
         context,
-        { model: options.model },
+        { model: options.model, executeDemoTools: options.demoTool },
       );
 
     for await (const event of events) {
@@ -437,6 +445,10 @@ function numericSeq(value: unknown): number {
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function booleanValue(value: unknown): boolean {
+  return value === true || value === "true";
 }
 
 function optionalEnv(value: string | undefined): string | undefined {
