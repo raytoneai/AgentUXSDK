@@ -1,0 +1,17 @@
+{
+  "protocol": "agent-ux",
+  "version": "0.1",
+  "id": "client_evt_fixture_approval",
+  "clientId": "client_fixture",
+  "clientSeq": 1,
+  "type": "tool.call.approval.submitted",
+  "ts": 1760000100000,
+  "target": {
+    "kind": "tool",
+    "id": "tool_fixture"
+  },
+  "correlationId": "corr_fixture_approval",
+  "payload": {
+    "approved": true
+  }
+}

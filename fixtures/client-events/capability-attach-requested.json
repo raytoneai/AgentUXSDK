@@ -1,0 +1,15 @@
+{
+  "protocol": "agent-ux",
+  "version": "0.1",
+  "id": "client_evt_capability_attach_fixture",
+  "clientId": "client_fixture",
+  "clientSeq": 2,
+  "type": "capability.attach.requested",
+  "ts": 1760000200100,
+  "target": {
+    "kind": "capability",
+    "id": "cap_mcp_github"
+  },
+  "correlationId": "corr_fixture_capability_attach",
+  "payload": {}
+}

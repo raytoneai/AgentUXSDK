@@ -21,6 +21,11 @@
 ```ts
 export type AgentUXVisibility = "user" | "developer" | "debug" | "hidden";
 
+export type AgentUXPayloadMetadata = {
+  correlationId?: string;
+  [key: string]: unknown;
+};
+
 export type AgentUXEventBase<TType extends string, TPayload> = {
   protocol: "agent-ux";
   version: "0.1";
@@ -53,6 +58,8 @@ export type AgentUXEventBase<TType extends string, TPayload> = {
 | `ts` | Unix ms 时间戳 |
 | `visibility` | UI 和日志可见性策略 |
 | `payload` | 类型相关内容 |
+
+payload 可以带可选 `metadata`。`metadata.correlationId` 用于把上行 client event 和后续下行事件串成因果链。它不放在 base event 上，避免改变下行事件身份、排序和 replay 语义。
 
 ## 事件命名规则
 
@@ -104,13 +111,75 @@ export type AgentUXEvent =
   | HeartbeatEvent;
 ```
 
+## 上行 Client Events
+
+`AgentUXEvent` 只表示可 replay 的 Agent -> UI 下行时间线。用户输入、审批、artifact action 属于 UI -> Agent 上行控制面，必须使用独立类型，不要并入 `AgentUXEvent` union。
+
+```ts
+export type AgentUXClientEventBase<TType extends string, TPayload> = {
+  protocol: "agent-ux";
+  version: "0.1";
+  id: string;
+  clientId: string;
+  clientSeq: number;
+  type: TType;
+  ts: number;
+  target: { kind: "tool" | "artifact" | "run"; id: string };
+  correlationId: string;
+  payload: TPayload;
+};
+```
+
+上行事件使用 `(clientId, clientSeq)` 作为幂等键。服务端应在一个有界重试窗口内去重。`correlationId` 必须传播到该请求触发的下行事件 payload metadata 中，例如：
+
+```json
+{"type":"tool.call.result","payload":{"toolCallId":"tool_1","result":{"ok":true},"metadata":{"correlationId":"corr_1"}}}
+```
+
+P0 上行事件：
+
+```ts
+export type AgentUXClientEvent =
+  | InputSubmitEvent
+  | InputValueChangedEvent
+  | ToolCallApprovalSubmittedEvent
+  | ArtifactActionSubmittedEvent;
+
+export type InputSubmitEvent = AgentUXClientEventBase<"input.submit", {
+  value: unknown;
+  metadata?: AgentUXPayloadMetadata;
+}>;
+
+export type InputValueChangedEvent = AgentUXClientEventBase<"input.value.changed", {
+  value: unknown;
+  fieldPath?: string;
+  metadata?: AgentUXPayloadMetadata;
+}>;
+
+export type ToolCallApprovalSubmittedEvent = AgentUXClientEventBase<"tool.call.approval.submitted", {
+  approved: boolean;
+  reason?: string;
+  metadata?: AgentUXPayloadMetadata;
+}>;
+
+export type ArtifactActionSubmittedEvent = AgentUXClientEventBase<"artifact.action.submitted", {
+  actionId: string;
+  value?: unknown;
+  metadata?: AgentUXPayloadMetadata;
+}>;
+```
+
+`input.value.changed` 用于可选的 draft/form field 同步，例如字段失焦、自动保存或跨设备 composer 同步。普通一次性提交仍优先使用 `input.submit`；不要为了每个按键都发送上行事件。
+
+默认 transport 策略：SSE 继续只负责下行事件；P0 上行使用单事件 HTTP POST，例如 `POST /api/client-events` 或产品自定义等价路由。WebSocket 可以后续作为双向 transport，但不是 MVP 默认值。
+
 ## Run events
 
 ```ts
 export type RunStartedEvent = AgentUXEventBase<"run.started", {
   input?: unknown;
   title?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: AgentUXPayloadMetadata;
 }>;
 
 export type RunFinishedEvent = AgentUXEventBase<"run.finished", {
@@ -120,7 +189,7 @@ export type RunFinishedEvent = AgentUXEventBase<"run.finished", {
     reasoningTokens?: number;
     totalTokens?: number;
   };
-  metadata?: Record<string, unknown>;
+  metadata?: AgentUXPayloadMetadata;
 }>;
 
 export type RunErrorEvent = AgentUXEventBase<"run.error", {
@@ -279,7 +348,7 @@ export type ArtifactCreatedEvent = AgentUXEventBase<"artifact.created", {
   kind: "file" | "code" | "table" | "chart" | "ui" | "custom";
   title?: string;
   mimeType?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: AgentUXPayloadMetadata;
 }>;
 
 export type ArtifactDeltaEvent = AgentUXEventBase<"artifact.delta", {
@@ -294,6 +363,60 @@ export type ArtifactFinishedEvent = AgentUXEventBase<"artifact.finished", {
   uri?: string;
 }>;
 ```
+
+### UI artifact schema
+
+`artifact.kind = "ui"` 不表示任意组件树。P0 只定义三种可移植 schema：
+
+```ts
+export type AgentUXUIArtifact =
+  | AgentUXMarkdownUIArtifact
+  | AgentUXCardUIArtifact
+  | AgentUXFormUIArtifact;
+
+export type AgentUXUIAction = {
+  actionId: string;
+  label: string;
+  intent?: "primary" | "secondary" | "destructive";
+  payloadSchema?: AgentUXJSONSchemaSubset;
+  metadata?: AgentUXPayloadMetadata;
+};
+
+export type AgentUXMarkdownUIArtifact = {
+  schemaVersion: "0.1";
+  kind: "markdown";
+  markdown: string;
+  actions?: AgentUXUIAction[];
+};
+
+export type AgentUXCardUIArtifact = {
+  schemaVersion: "0.1";
+  kind: "card";
+  title: string;
+  body?: string;
+  fields?: Array<{ label: string; value: unknown }>;
+  actions?: AgentUXUIAction[];
+};
+
+export type AgentUXFormUIArtifact = {
+  schemaVersion: "0.1";
+  kind: "form";
+  title?: string;
+  description?: string;
+  fields: Array<{
+    name: string;
+    label: string;
+    type: "text" | "textarea" | "number" | "boolean" | "select";
+    required?: boolean;
+    defaultValue?: unknown;
+    options?: Array<{ label: string; value: string | number | boolean }>;
+    valueSchema?: AgentUXJSONSchemaSubset;
+  }>;
+  submitAction: AgentUXUIAction;
+};
+```
+
+`payloadSchema` 和 `valueSchema` 是 JSON Schema 子集，只作为客户端 inline 校验提示。服务端必须重新校验 `artifact.action.submitted` 或 `input.submit` 的 payload。
 
 ## Heartbeat event
 

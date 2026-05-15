@@ -5,6 +5,10 @@ import {
   AGENT_UX_VISIBILITIES,
   ARTIFACT_DELTA_FORMATS,
   ARTIFACT_KINDS,
+  CAPABILITY_DETACHED_REASONS,
+  CAPABILITY_ITEM_KINDS,
+  CAPABILITY_KINDS,
+  CAPABILITY_SOURCE_KINDS,
   REASONING_STATUSES,
   RUN_ERROR_CATEGORIES,
   STATE_PATCH_FORMATS,
@@ -17,6 +21,7 @@ import {
   type AgentUXEvent,
   type AgentUXEventType,
 } from "./events";
+import { validateAgentUXJSONSchemaSubset } from "./ui-artifacts";
 
 export type AgentUXValidationIssue = {
   path: string;
@@ -103,15 +108,15 @@ function validatePayload(
   payload: Record<string, unknown>,
   issue: IssueSink,
 ): void {
+  optionalPayloadMetadata(payload, issue);
+
   switch (type) {
     case "run.started":
       // input is intentionally schema-free; adapters may pass any JSON-shaped prompt context.
       optionalString(payload, "title", "$.payload", issue);
-      optionalRecord(payload, "metadata", "$.payload", issue);
       break;
     case "run.finished":
       optionalUsage(payload, issue);
-      optionalRecord(payload, "metadata", "$.payload", issue);
       break;
     case "run.error":
       requiredNonEmptyString(payload, "code", "$.payload", issue);
@@ -164,6 +169,7 @@ function validatePayload(
       optionalString(payload, "title", "$.payload", issue);
       optionalString(payload, "description", "$.payload", issue);
       optionalEnum(payload, "safety", TOOL_CALL_SAFETY_LEVELS, "$.payload", issue);
+      optionalNonEmptyString(payload, "capabilityId", "$.payload", issue);
       break;
     case "tool.call.args.delta":
       requiredNonEmptyString(payload, "toolCallId", "$.payload", issue);
@@ -214,7 +220,6 @@ function validatePayload(
       requiredEnum(payload, "kind", ARTIFACT_KINDS, "$.payload", issue);
       optionalString(payload, "title", "$.payload", issue);
       optionalString(payload, "mimeType", "$.payload", issue);
-      optionalRecord(payload, "metadata", "$.payload", issue);
       break;
     case "artifact.delta":
       requiredNonEmptyString(payload, "artifactId", "$.payload", issue);
@@ -226,10 +231,102 @@ function validatePayload(
       requiredEnum(payload, "status", TERMINAL_STATUSES, "$.payload", issue);
       optionalString(payload, "uri", "$.payload", issue);
       break;
+    case "capability.attached":
+      validateCapabilityDescriptorPayload(payload, false, issue);
+      break;
+    case "capability.detached":
+      requiredNonEmptyString(payload, "capabilityId", "$.payload", issue);
+      requiredEnum(payload, "reason", CAPABILITY_DETACHED_REASONS, "$.payload", issue);
+      optionalString(payload, "message", "$.payload", issue);
+      break;
+    case "capability.suggested":
+      validateCapabilityDescriptorPayload(payload, true, issue);
+      break;
     case "heartbeat":
       requiredNumber(payload, "serverTime", "$.payload", issue);
       break;
   }
+}
+
+function validateCapabilityDescriptorPayload(
+  payload: Record<string, unknown>,
+  allowReason: boolean,
+  issue: IssueSink,
+): void {
+  requiredNonEmptyString(payload, "capabilityId", "$.payload", issue);
+  requiredEnum(payload, "kind", CAPABILITY_KINDS, "$.payload", issue);
+  validateCapabilitySource(payload.source, "$.payload.source", issue);
+  requiredNonEmptyString(payload, "title", "$.payload", issue);
+  optionalString(payload, "description", "$.payload", issue);
+
+  if (allowReason) {
+    optionalString(payload, "reason", "$.payload", issue);
+  }
+
+  if (hasOwn(payload, "items")) {
+    if (!Array.isArray(payload.items)) {
+      issue("$.payload.items", "items must be an array when present.");
+    } else {
+      payload.items.forEach((item, index) =>
+        validateCapabilityItem(item, `$.payload.items[${index}]`, issue),
+      );
+    }
+  }
+}
+
+function validateCapabilitySource(value: unknown, path: string, issue: IssueSink): void {
+  if (!isRecord(value)) {
+    issue(path, "source must be an object.");
+    return;
+  }
+
+  requiredEnum(value, "kind", CAPABILITY_SOURCE_KINDS, path, issue);
+  optionalNonEmptyString(value, "vendor", path, issue);
+  optionalNonEmptyString(value, "name", path, issue);
+}
+
+function validateCapabilityItem(value: unknown, path: string, issue: IssueSink): void {
+  if (!isRecord(value)) {
+    issue(path, "item must be an object.");
+    return;
+  }
+
+  requiredEnum(value, "kind", CAPABILITY_ITEM_KINDS, path, issue);
+  optionalNonEmptyString(value, "name", path, issue);
+  optionalString(value, "title", path, issue);
+  optionalString(value, "description", path, issue);
+  optionalPayloadMetadataAtPath(value, path, issue);
+
+  if (hasOwn(value, "schema")) {
+    const result = validateAgentUXJSONSchemaSubset(value.schema);
+    if (!result.ok) {
+      result.errors.forEach((error) => {
+        const schemaPath = error.path === "$" ? `${path}.schema` : `${path}.schema${error.path.slice(1)}`;
+        issue(schemaPath, error.message);
+      });
+    }
+  }
+}
+
+function optionalPayloadMetadata(payload: Record<string, unknown>, issue: IssueSink): void {
+  optionalPayloadMetadataAtPath(payload, "$.payload", issue);
+}
+
+function optionalPayloadMetadataAtPath(
+  payload: Record<string, unknown>,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (!hasOwn(payload, "metadata")) {
+    return;
+  }
+
+  if (!isRecord(payload.metadata)) {
+    issue(`${path}.metadata`, "metadata must be an object when present.");
+    return;
+  }
+
+  optionalString(payload.metadata, "correlationId", `${path}.metadata`, issue);
 }
 
 function optionalUsage(payload: Record<string, unknown>, issue: IssueSink): void {
@@ -289,6 +386,17 @@ function optionalString(
 ): void {
   if (hasOwn(record, key) && typeof record[key] !== "string") {
     issue(`${path}.${key}`, `${key} must be a string when present.`);
+  }
+}
+
+function optionalNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (hasOwn(record, key) && (typeof record[key] !== "string" || record[key].length === 0)) {
+    issue(`${path}.${key}`, `${key} must be a non-empty string when present.`);
   }
 }
 

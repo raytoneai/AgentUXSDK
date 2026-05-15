@@ -82,6 +82,30 @@
 
 影响：adapter 暴露 capabilities。
 
+## Decision 11: 上行 client 事件独立于下行 AgentUXEvent
+
+结论：用户输入、审批和 artifact action 使用独立 `AgentUXClientEvent` 类型，不并入下行 `AgentUXEvent` union。
+
+原因：下行事件是可 replay 的 Agent -> UI 时间线，依赖 run 内 `seq` 单调、reducer deterministic 和 resume/dedupe 语义。用户点击或输入不属于 Agent 的 `seq` 时间线，混入会让 replay 时是否重放用户操作变得不明确。
+
+影响：P0 上行默认走单事件 HTTP POST。SSE 继续只承载下行事件。协议 validator 必须分别校验两个 plane，不能让 `input.submit` 被下行 validator 接受，也不能让 `text.delta` 被 client-event validator 接受。
+
+## Decision 12: correlationId 通过 payload metadata 反向贯穿
+
+结论：`correlationId` 是上行 `AgentUXClientEvent` 的 base 字段；它传播到后续下行事件时放在 `payload.metadata.correlationId`，不放到下行 base event。
+
+原因：下行 base event 字段承担身份、排序、resume 和 replay 语义。把 correlation 放进 payload metadata 可以表达因果链，同时不改变下行事件身份和排序模型。
+
+影响：所有下行 payload 类型都默认允许可选 `metadata`，即使某些事件当前不会使用 correlation。validator 对 `metadata.correlationId` 做轻量类型检查，render/runtime 不应依赖它决定事件排序。
+
+## Decision 13: UI artifact P0 只支持 markdown / card / form
+
+结论：P0 的 `artifact.kind = "ui"` 只标准化 `markdown`、`card` 和 `form` 三种 JSON schema，不实现完整 A2UI 组件树。
+
+原因：完整声明式组件树会把 MVP 拉向组件协议设计，增加 renderer 绑定和安全校验成本。P0 要先证明 action/form 交互闭环。
+
+影响：复杂 UI 仍使用 `artifact.kind = "custom"` 或产品自定义 renderer。标准 form 的 `payloadSchema` / `valueSchema` 只是客户端提示，服务端仍必须权威校验提交 payload。
+
 ## 修改决策的流程
 
 如果要推翻以上决策，必须先回答：

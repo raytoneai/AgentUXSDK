@@ -1,6 +1,11 @@
-import type { AgentUXVisibility } from "@agent-ux/protocol";
+import {
+  validateAgentUXUIArtifact,
+  type AgentUXUIArtifact,
+  type AgentUXVisibility,
+} from "@agent-ux/protocol";
 import type {
   AgentUXArtifactState,
+  AgentUXCapabilityState,
   AgentUXConnectionState,
   AgentUXErrorState,
   AgentUXMessageState,
@@ -141,6 +146,8 @@ export type AgentUXArtifactTimelineItem = {
   title?: string;
   artifactKind: AgentUXArtifactState["kind"];
   status: AgentUXArtifactState["status"];
+  content?: string;
+  data?: AgentUXUIArtifact;
   uri?: string;
   createdAt: number;
   updatedAt: number;
@@ -169,11 +176,27 @@ export type AgentUXTimelineItem =
 
 export type AgentUXConnectionView = AgentUXConnectionState;
 
+export type AgentUXCapabilityTrayItem = {
+  id: string;
+  title: string;
+  description?: string;
+  kind: AgentUXCapabilityState["kind"];
+  source: AgentUXCapabilityState["source"];
+  status: AgentUXCapabilityState["status"];
+  reason?: string;
+  detachedReason?: AgentUXCapabilityState["detachedReason"];
+  detachedMessage?: string;
+  itemCount: number;
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type AgentUXViewModel = {
   runId?: string;
   title?: string;
   status: AgentUXViewModelStatus;
   timeline: AgentUXTimelineItem[];
+  capabilities: AgentUXCapabilityTrayItem[];
   visibleMessages: AgentUXMessageTimelineItem[];
   activeTools: AgentUXToolTimelineItem[];
   errors: AgentUXErrorTimelineItem[];
@@ -205,6 +228,7 @@ export function createAgentUXViewModel(
     return {
       status: "idle",
       timeline: [],
+      capabilities: [],
       visibleMessages: [],
       activeTools: [],
       errors: [],
@@ -232,6 +256,10 @@ export function createAgentUXViewModel(
   const errorItems = run.errors
     .filter((error) => isVisible(error, policy))
     .map((error) => toErrorItem(error, policy));
+  const capabilityItems = Object.values(run.capabilities)
+    .filter((capability) => isVisibleCapability(capability, policy))
+    .map(toCapabilityTrayItem)
+    .sort(compareCapabilityTrayItems);
 
   const timelineItems: OrderedTimelineItem[] = [
     ...reasoningItems,
@@ -247,6 +275,7 @@ export function createAgentUXViewModel(
     title: run.title,
     status: toViewModelStatus(run),
     timeline,
+    capabilities: capabilityItems,
     visibleMessages: stripOrder(messageItems.sort(compareTimelineItems)),
     activeTools: stripOrder(toolItems.filter(isActiveToolItem).sort(compareTimelineItems)),
     errors: stripOrder(errorItems.sort(compareTimelineItems)),
@@ -426,12 +455,15 @@ function toToolItem(
 }
 
 function toArtifactItem(artifact: AgentUXArtifactState): OrderedTimelineItem<AgentUXArtifactTimelineItem> {
+  const data = artifact.kind === "ui" ? latestUIArtifactData(artifact) : undefined;
   return {
     kind: "artifact",
     id: artifact.artifactId,
     title: artifact.title,
     artifactKind: artifact.kind,
     status: artifact.status,
+    content: artifact.content,
+    data,
     uri: artifact.uri,
     createdAt: artifact.createdAt,
     updatedAt: artifact.updatedAt,
@@ -440,6 +472,22 @@ function toArtifactItem(artifact: AgentUXArtifactState): OrderedTimelineItem<Age
       priority: 40,
     },
   };
+}
+
+function latestUIArtifactData(artifact: AgentUXArtifactState): AgentUXUIArtifact | undefined {
+  for (let index = artifact.deltas.length - 1; index >= 0; index -= 1) {
+    const record = artifact.deltas[index];
+    if (record.format !== "json") {
+      continue;
+    }
+
+    const validation = validateAgentUXUIArtifact(record.delta);
+    if (validation.ok) {
+      return validation.artifact;
+    }
+  }
+
+  return undefined;
 }
 
 function toErrorItem(
@@ -560,6 +608,31 @@ function isActiveToolItem(item: AgentUXToolTimelineItem): boolean {
   );
 }
 
+function toCapabilityTrayItem(capability: AgentUXCapabilityState): AgentUXCapabilityTrayItem {
+  return {
+    id: capability.capabilityId,
+    title: capability.title,
+    description: capability.description,
+    kind: capability.kind,
+    source: capability.source,
+    status: capability.status,
+    reason: capability.suggestedReason,
+    detachedReason: capability.detachedReason,
+    detachedMessage: capability.detachedMessage,
+    itemCount: capability.items?.length ?? 0,
+    createdAt: capability.createdAt,
+    updatedAt: capability.updatedAt,
+  };
+}
+
+function isVisibleCapability(capability: AgentUXCapabilityState, policy: AgentUXRenderPolicy): boolean {
+  if (capability.status === "detached" && capability.detachedReason === "hidden") {
+    return false;
+  }
+
+  return isVisible(capability, policy);
+}
+
 function isVisible(record: unknown, policy: AgentUXRenderPolicy): boolean {
   const visibility = readVisibility(record) ?? "user";
   if (visibility === "hidden") {
@@ -600,6 +673,18 @@ function compareTimelineItems(left: OrderedTimelineItem, right: OrderedTimelineI
   const priorityDelta = left.order.priority - right.order.priority;
   if (priorityDelta !== 0) {
     return priorityDelta;
+  }
+
+  return left.id.localeCompare(right.id);
+}
+
+function compareCapabilityTrayItems(
+  left: AgentUXCapabilityTrayItem,
+  right: AgentUXCapabilityTrayItem,
+): number {
+  const timeDelta = left.createdAt - right.createdAt;
+  if (timeDelta !== 0) {
+    return timeDelta;
   }
 
   return left.id.localeCompare(right.id);

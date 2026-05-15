@@ -158,9 +158,17 @@ UI 状态建议：模型仍在处理、工具仍在运行。
 
 ## Abort / Cancel
 
-SSE 是单向 server-to-client，取消操作不能直接通过同一条 SSE 发回服务端。
+SSE 是单向 server-to-client，下行只传 `AgentUXEvent`。取消、审批、表单提交等 UI -> Agent 操作不能直接通过同一条 SSE 发回服务端。
 
-建议提供单独的 cancel endpoint 或 callback：
+P0 上行默认使用单事件 HTTP POST 承载 `AgentUXClientEvent`，例如：
+
+```txt
+POST /api/client-events
+```
+
+服务端必须按 `(clientId, clientSeq)` 做有界幂等去重，并把 `correlationId` 传播到后续下行事件的 `payload.metadata.correlationId`。
+
+取消操作可以提供单独的 cancel endpoint 或 callback：
 
 ```ts
 export type AgentUXAbortController = {

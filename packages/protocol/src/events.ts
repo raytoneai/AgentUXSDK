@@ -1,3 +1,5 @@
+import type { AgentUXJSONSchemaSubset } from "./ui-artifacts";
+
 export const AGENT_UX_PROTOCOL = "agent-ux" as const;
 export const AGENT_UX_VERSION = "0.1" as const;
 export const AGENT_UX_SUPPORTED_VERSIONS = [AGENT_UX_VERSION] as const;
@@ -29,6 +31,9 @@ export const AGENT_UX_EVENT_TYPES = [
   "artifact.created",
   "artifact.delta",
   "artifact.finished",
+  "capability.attached",
+  "capability.detached",
+  "capability.suggested",
   "heartbeat",
 ] as const;
 
@@ -75,6 +80,19 @@ export const TOOL_CALL_ARGS_FORMATS = ["json-fragment", "text"] as const;
 export const STATE_PATCH_FORMATS = ["json-patch", "merge-patch", "custom"] as const;
 export const ARTIFACT_KINDS = ["file", "code", "table", "chart", "ui", "custom"] as const;
 export const ARTIFACT_DELTA_FORMATS = ["text", "json", "binary-ref", "custom"] as const;
+export const CAPABILITY_KINDS = ["tool", "resource", "prompt", "bundle", "custom"] as const;
+export const CAPABILITY_SOURCE_KINDS = ["mcp", "skill", "rule", "registry", "custom"] as const;
+export const CAPABILITY_ITEM_KINDS = ["tool", "resource", "prompt", "rule", "custom"] as const;
+export const CAPABILITY_DETACHED_REASONS = [
+  "completed",
+  "revoked",
+  "unavailable",
+  "expired",
+  "error",
+  "replaced",
+  "hidden",
+  "custom",
+] as const;
 
 export type RunErrorCategory = typeof RUN_ERROR_CATEGORIES[number];
 export type StepKind = typeof STEP_KINDS[number];
@@ -87,6 +105,10 @@ export type ToolCallArgsFormat = typeof TOOL_CALL_ARGS_FORMATS[number];
 export type StatePatchFormat = typeof STATE_PATCH_FORMATS[number];
 export type ArtifactKind = typeof ARTIFACT_KINDS[number];
 export type ArtifactDeltaFormat = typeof ARTIFACT_DELTA_FORMATS[number];
+export type CapabilityKind = typeof CAPABILITY_KINDS[number];
+export type CapabilitySourceKind = typeof CAPABILITY_SOURCE_KINDS[number];
+export type CapabilityItemKind = typeof CAPABILITY_ITEM_KINDS[number];
+export type CapabilityDetachedReason = typeof CAPABILITY_DETACHED_REASONS[number];
 
 export type AgentUXEventBase<TType extends string, TPayload> = {
   protocol: AgentUXProtocol;
@@ -110,18 +132,25 @@ export type AgentUXUsage = {
   totalTokens?: number;
 };
 
-export type RunStartedPayload = {
+export type AgentUXPayloadMetadata = {
+  correlationId?: string;
+  [key: string]: unknown;
+};
+
+export type AgentUXPayloadWithMetadata = {
+  metadata?: AgentUXPayloadMetadata;
+};
+
+export type RunStartedPayload = AgentUXPayloadWithMetadata & {
   input?: unknown;
   title?: string;
-  metadata?: Record<string, unknown>;
 };
 
-export type RunFinishedPayload = {
+export type RunFinishedPayload = AgentUXPayloadWithMetadata & {
   usage?: AgentUXUsage;
-  metadata?: Record<string, unknown>;
 };
 
-export type RunErrorPayload = {
+export type RunErrorPayload = AgentUXPayloadWithMetadata & {
   code: string;
   category: RunErrorCategory;
   retryable: boolean;
@@ -130,90 +159,91 @@ export type RunErrorPayload = {
   raw?: unknown;
 };
 
-export type StepStartedPayload = {
+export type StepStartedPayload = AgentUXPayloadWithMetadata & {
   stepId: string;
   label: string;
   kind?: StepKind;
 };
 
-export type StepFinishedPayload = {
+export type StepFinishedPayload = AgentUXPayloadWithMetadata & {
   stepId: string;
   status: TerminalStatus;
   summary?: string;
 };
 
-export type TextStartedPayload = {
+export type TextStartedPayload = AgentUXPayloadWithMetadata & {
   textId: string;
   role: TextRole;
   format?: TextFormat;
 };
 
-export type TextDeltaPayload = {
+export type TextDeltaPayload = AgentUXPayloadWithMetadata & {
   textId: string;
   delta: string;
 };
 
-export type TextFinishedPayload = {
+export type TextFinishedPayload = AgentUXPayloadWithMetadata & {
   textId: string;
   finalText?: string;
 };
 
-export type ReasoningStatusPayload = {
+export type ReasoningStatusPayload = AgentUXPayloadWithMetadata & {
   reasoningId: string;
   status: ReasoningStatus;
   label?: string;
 };
 
-export type ReasoningSummaryPayload = {
+export type ReasoningSummaryPayload = AgentUXPayloadWithMetadata & {
   reasoningId: string;
   summary: string;
   format?: TextFormat;
 };
 
-export type ReasoningFinishedPayload = {
+export type ReasoningFinishedPayload = AgentUXPayloadWithMetadata & {
   reasoningId: string;
   collapsedByDefault?: boolean;
 };
 
-export type ToolCallStartedPayload = {
+export type ToolCallStartedPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   name: string;
   title?: string;
   description?: string;
   safety?: ToolCallSafety;
+  capabilityId?: string;
 };
 
-export type ToolCallArgsDeltaPayload = {
+export type ToolCallArgsDeltaPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   delta: string;
   format: ToolCallArgsFormat;
 };
 
-export type ToolCallAwaitingApprovalPayload = {
+export type ToolCallAwaitingApprovalPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   prompt: string;
   argsPreview?: unknown;
 };
 
-export type ToolCallRunningPayload = {
+export type ToolCallRunningPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   args?: unknown;
 };
 
-export type ToolCallProgressPayload = {
+export type ToolCallProgressPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   label: string;
   current?: number;
   total?: number;
 };
 
-export type ToolCallResultPayload = {
+export type ToolCallResultPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   result: unknown;
   resultPreview?: string;
 };
 
-export type ToolCallErrorPayload = {
+export type ToolCallErrorPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   code: string;
   retryable: boolean;
@@ -222,41 +252,80 @@ export type ToolCallErrorPayload = {
   raw?: unknown;
 };
 
-export type ToolCallFinishedPayload = {
+export type ToolCallFinishedPayload = AgentUXPayloadWithMetadata & {
   toolCallId: string;
   status: TerminalStatus;
 };
 
-export type StateSnapshotPayload = {
+export type StateSnapshotPayload = AgentUXPayloadWithMetadata & {
   state: unknown;
 };
 
-export type StatePatchPayload = {
+export type StatePatchPayload = AgentUXPayloadWithMetadata & {
   patch: unknown;
   format: StatePatchFormat;
 };
 
-export type ArtifactCreatedPayload = {
+export type ArtifactCreatedPayload = AgentUXPayloadWithMetadata & {
   artifactId: string;
   kind: ArtifactKind;
   title?: string;
   mimeType?: string;
-  metadata?: Record<string, unknown>;
 };
 
-export type ArtifactDeltaPayload = {
+export type ArtifactDeltaPayload = AgentUXPayloadWithMetadata & {
   artifactId: string;
   delta: unknown;
   format?: ArtifactDeltaFormat;
 };
 
-export type ArtifactFinishedPayload = {
+export type ArtifactFinishedPayload = AgentUXPayloadWithMetadata & {
   artifactId: string;
   status: TerminalStatus;
   uri?: string;
 };
 
-export type HeartbeatPayload = {
+export type CapabilitySource = {
+  kind: CapabilitySourceKind;
+  vendor?: string;
+  name?: string;
+};
+
+export type CapabilityItem = {
+  kind: CapabilityItemKind;
+  name?: string;
+  title?: string;
+  description?: string;
+  schema?: AgentUXJSONSchemaSubset;
+  metadata?: AgentUXPayloadMetadata;
+};
+
+export type CapabilityAttachedPayload = AgentUXPayloadWithMetadata & {
+  capabilityId: string;
+  kind: CapabilityKind;
+  source: CapabilitySource;
+  title: string;
+  description?: string;
+  items?: CapabilityItem[];
+};
+
+export type CapabilityDetachedPayload = AgentUXPayloadWithMetadata & {
+  capabilityId: string;
+  reason: CapabilityDetachedReason;
+  message?: string;
+};
+
+export type CapabilitySuggestedPayload = AgentUXPayloadWithMetadata & {
+  capabilityId: string;
+  kind: CapabilityKind;
+  source: CapabilitySource;
+  title: string;
+  description?: string;
+  reason?: string;
+  items?: CapabilityItem[];
+};
+
+export type HeartbeatPayload = AgentUXPayloadWithMetadata & {
   /**
    * Server-side heartbeat send time. The base `ts` remains the canonical event timestamp
    * used for event ordering; `serverTime` also maps to SSE heartbeat comments.
@@ -291,6 +360,18 @@ export type StatePatchEvent = AgentUXEventBase<"state.patch", StatePatchPayload>
 export type ArtifactCreatedEvent = AgentUXEventBase<"artifact.created", ArtifactCreatedPayload>;
 export type ArtifactDeltaEvent = AgentUXEventBase<"artifact.delta", ArtifactDeltaPayload>;
 export type ArtifactFinishedEvent = AgentUXEventBase<"artifact.finished", ArtifactFinishedPayload>;
+export type CapabilityAttachedEvent = AgentUXEventBase<
+  "capability.attached",
+  CapabilityAttachedPayload
+>;
+export type CapabilityDetachedEvent = AgentUXEventBase<
+  "capability.detached",
+  CapabilityDetachedPayload
+>;
+export type CapabilitySuggestedEvent = AgentUXEventBase<
+  "capability.suggested",
+  CapabilitySuggestedPayload
+>;
 export type HeartbeatEvent = AgentUXEventBase<"heartbeat", HeartbeatPayload>;
 
 export type AgentUXEvent =
@@ -318,6 +399,9 @@ export type AgentUXEvent =
   | ArtifactCreatedEvent
   | ArtifactDeltaEvent
   | ArtifactFinishedEvent
+  | CapabilityAttachedEvent
+  | CapabilityDetachedEvent
+  | CapabilitySuggestedEvent
   | HeartbeatEvent;
 
 export type AgentUXPayloadByType = {
@@ -345,6 +429,9 @@ export type AgentUXPayloadByType = {
   "artifact.created": ArtifactCreatedPayload;
   "artifact.delta": ArtifactDeltaPayload;
   "artifact.finished": ArtifactFinishedPayload;
+  "capability.attached": CapabilityAttachedPayload;
+  "capability.detached": CapabilityDetachedPayload;
+  "capability.suggested": CapabilitySuggestedPayload;
   heartbeat: HeartbeatPayload;
 };
 

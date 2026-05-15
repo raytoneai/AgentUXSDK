@@ -25,12 +25,12 @@ export type OpenRouterAdapterOptions = {
   demoToolExecutor?: DemoOpenRouterToolExecutor;
 };
 
-type DemoOpenRouterToolResult = {
+export type DemoOpenRouterToolResult = {
   result: unknown;
   resultPreview: string;
 };
 
-type DemoOpenRouterToolExecutor = (args: unknown) => DemoOpenRouterToolResult;
+export type DemoOpenRouterToolExecutor = (args: unknown) => DemoOpenRouterToolResult;
 
 type OpenRouterToolCallState = {
   indexKey: string;
@@ -57,6 +57,7 @@ export async function* toOpenRouterNormalizedAdapterChunks(
   options: OpenRouterAdapterOptions,
 ): AsyncIterable<AgentUXNormalizedAdapterChunk> {
   let usage: OpenRouterUsage | undefined;
+  let awaitingApproval = false;
   const toolCalls = new Map<string, OpenRouterToolCallState>();
 
   yield {
@@ -144,17 +145,24 @@ export async function* toOpenRouterNormalizedAdapterChunks(
           for (const toolCall of toolCalls.values()) {
             if (!toolCall.completed) {
               toolCall.completed = true;
-              yield* completeOpenRouterToolCall(toolCall, options);
+              for (const chunk of completeOpenRouterToolCall(toolCall, options)) {
+                if (chunk.type === "tool.call.awaiting_approval") {
+                  awaitingApproval = true;
+                }
+                yield chunk;
+              }
             }
           }
         }
       }
     }
 
-    yield {
-      type: "run.finished",
-      payload: runFinishedPayload(usage),
-    };
+    if (!awaitingApproval) {
+      yield {
+        type: "run.finished",
+        payload: runFinishedPayload(usage),
+      };
+    }
   } catch (error) {
     yield openRouterErrorChunk(error);
   }
@@ -255,7 +263,7 @@ function demoToolErrorPayload(
   };
 }
 
-function executeDemoOpenRouterTool(args: unknown): DemoOpenRouterToolResult {
+export function executeDemoOpenRouterTool(args: unknown): DemoOpenRouterToolResult {
   const query = isRecord(args) && typeof args.query === "string"
     ? args.query
     : "Agent UX";

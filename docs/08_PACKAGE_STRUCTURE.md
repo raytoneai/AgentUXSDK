@@ -21,6 +21,8 @@ agent-ux-sdk/
       src/
         index.ts
         events.ts
+        client-events.ts
+        ui-artifacts.ts
         builders.ts
         validate.ts
         parse.ts
@@ -88,6 +90,8 @@ agent-ux-sdk/
 负责：
 
 - event types。
+- upstream client event types。
+- minimal UI artifact schema types。
 - event builders。
 - validation。
 - parse/stringify helpers。

@@ -141,6 +141,49 @@ describe("Agent UX runtime ordering", () => {
 });
 
 describe("Agent UX runtime reducer behavior", () => {
+  it("tracks attached, suggested, and detached capabilities deterministically", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.capabilityAttached(meta(2), {
+        capabilityId: "cap_mcp_filesystem",
+        kind: "bundle",
+        source: { kind: "mcp", vendor: "mcp", name: "filesystem" },
+        title: "Filesystem",
+        items: [{ kind: "tool", name: "read_text_file", title: "Read text file" }],
+      }),
+      agentUXEventBuilders.capabilitySuggested(meta(3), {
+        capabilityId: "cap_mcp_github",
+        kind: "bundle",
+        source: { kind: "mcp", vendor: "mcp", name: "github" },
+        title: "GitHub",
+        reason: "The current task references a GitHub repository.",
+      }),
+      agentUXEventBuilders.capabilityDetached(meta(4), {
+        capabilityId: "cap_mcp_filesystem",
+        reason: "unavailable",
+        message: "Filesystem server disconnected.",
+      }),
+    ]);
+
+    expect(state.runs.run_inline?.capabilities).toMatchObject({
+      cap_mcp_filesystem: {
+        capabilityId: "cap_mcp_filesystem",
+        title: "Filesystem",
+        status: "detached",
+        detachedReason: "unavailable",
+        detachedMessage: "Filesystem server disconnected.",
+        items: [{ kind: "tool", name: "read_text_file", title: "Read text file" }],
+      },
+      cap_mcp_github: {
+        capabilityId: "cap_mcp_github",
+        title: "GitHub",
+        status: "suggested",
+        suggestedReason: "The current task references a GitHub repository.",
+      },
+    });
+    expect(state.runs.run_inline?.lastSeq).toBe(4);
+  });
+
   it("updates step state and heartbeat connection state", () => {
     const state = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), {}),

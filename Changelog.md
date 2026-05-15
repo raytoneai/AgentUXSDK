@@ -4,6 +4,103 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M11 - Capability Runtime, Render Tray, and WebUI Demo
+
+Added:
+
+- Added deterministic run-scoped capability state in `@agent-ux/runtime` for `capability.attached`, `capability.detached`, and `capability.suggested`.
+- Added a render-core `capabilities` tray projection with attached/suggested/detached status, item counts, reasons, and visibility filtering.
+- Hid UI-only `capability.detached.reason = "hidden"` entries from the render-core capability tray while retaining runtime state.
+- Added a local `Demo capability` path to `examples/openrouter-webui` that streams capability events without calling OpenRouter.
+- Rendered capability tray state in the vanilla TypeScript WebUI and wired suggested capability actions to `capability.attach.requested`.
+
+Kept out:
+
+- Did not add a reusable harness capability registry.
+- Did not add a downstream `capability.attach.error` event.
+- Did not implement multi-subscriber tray consistency for failed attach requests.
+- Did not implement tool-result continuation into a second provider response.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/runtime/tests/runtime.test.ts packages/render-core/tests/render-core.test.ts examples/openrouter-webui/tests/openrouter-webui.test.ts` passes with 44 tests.
+- `npm run check` passes with 13 test files and 145 tests.
+
+### M10 - P1 Capability Protocol Code
+
+Added:
+
+- Added downstream `capability.attached`, `capability.detached`, and `capability.suggested` event types to `@agent-ux/protocol`.
+- Added `CapabilityAttachedPayload`, `CapabilityDetachedPayload`, `CapabilitySuggestedPayload`, `CapabilitySource`, and `CapabilityItem` descriptor types.
+- Added upstream `capability.attach.requested` client event support and extended client-event targets with `{ kind: "capability"; id: string }`.
+- Added optional `tool.call.started.payload.capabilityId?: string`.
+- Added filesystem and GitHub capability fixtures based on the `docs/11_CAPABILITY_PROTOCOL.md` paper mappings.
+
+Decisions:
+
+- `capabilityId` is a single optional string, not an array.
+- `CapabilityItem.schema` uses `AgentUXJSONSchemaSubset`; unsupported raw schema constructs such as `oneOf` are rejected unless a mapper degrades them first.
+- Attach failure remains an upstream HTTP response in P1. No `capability.attach.error` downstream event was added.
+- `capability.detached.reason = "hidden"` is UI-only; Agent/Harness deauthorization should use `revoked`, `unavailable`, `expired`, or `error`.
+
+Kept out:
+
+- Did not add runtime capability tray state in M10; it is implemented in M11.
+- Did not add render-core capability view models in M10; they are implemented in M11.
+- Did not add an example WebUI capability demo in M10; it is implemented in M11.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/protocol/tests/events.test.ts packages/protocol/tests/client-events.test.ts packages/protocol/tests/validate.test.ts` passes with 53 tests.
+- `npm run check` passes with 13 test files and 142 tests.
+
+### M9 - P0 UI Artifact Rendering Proof
+
+Added:
+
+- Added a replay fixture for a `artifact.kind = "ui"` form artifact.
+- Exposed validated P0 UI artifact data from `@agent-ux/render-core` artifact timeline items.
+- Added a local `Demo UI artifact` path to `examples/openrouter-webui` that streams `artifact.created/delta/finished` without calling OpenRouter.
+- Rendered P0 `markdown`, `card`, and `form` UI artifact schemas in the vanilla TypeScript WebUI.
+- Wired rendered UI artifact actions and form submits to `artifact.action.submitted` client events.
+
+Fixed:
+
+- Routed `/api/client-events` and `/agent-ux/client-events` through the Vite middleware; they previously fell through to Vite's 404 handler in the browser.
+
+Kept out:
+
+- Did not implement `capability.*` protocol code in M9; it is implemented in M10.
+- Did not add full markdown rendering or a full A2UI-style component tree.
+- Did not implement tool-result continuation into a second provider response.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/render-core/tests/render-core.test.ts` passes with 11 tests.
+- `./node_modules/.bin/vitest run examples/openrouter-webui/tests/openrouter-webui.test.ts` passes with 16 tests.
+- `npm run check` passes with 13 test files and 133 tests.
+
+### P0 - Upstream Client Events and UI Artifact Schema
+
+Added:
+
+- Added separate `AgentUXClientEvent` protocol types, builders, parser/stringifier, and validation in `@agent-ux/protocol`.
+- Added upstream client event types for `input.submit`, `input.value.changed`, `tool.call.approval.submitted`, and `artifact.action.submitted`.
+- Added explicit client-event targets with `{ kind: "tool" | "artifact" | "run"; id: string }`.
+- Added `(clientId, clientSeq)` idempotency semantics and `correlationId` propagation guidance.
+- Added common downstream payload `metadata.correlationId` typing.
+- Added P0 UI artifact schemas for `markdown`, `card`, and `form`, including action declarations and JSON Schema subset validation hints.
+- Added fixtures for a tool approval client event and a form UI artifact.
+- Added `/api/client-events` handling in the OpenRouter WebUI example.
+- Changed the OpenRouter demo tool path to wait for an upstream approval client event before executing the local demo tool.
+- Added minimal approval controls to the vanilla TypeScript WebUI.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/protocol/tests/client-events.test.ts packages/protocol/tests/ui-artifacts.test.ts` passes with 16 tests.
+- `./node_modules/.bin/vitest run examples/openrouter-webui/tests/openrouter-webui.test.ts` passes with 14 tests.
+- `npm run check` passes with 13 test files and 130 tests.
+
 ### M8b - OpenRouter Tool Calling End-to-End
 
 Added:

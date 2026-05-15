@@ -228,6 +228,51 @@ const builderCases: BuilderCase[] = [
       }),
   },
   {
+    type: "capability.attached",
+    build: (meta) =>
+      agentUXEventBuilders.capabilityAttached(meta, {
+        capabilityId: "cap_mcp_filesystem",
+        kind: "bundle",
+        source: { kind: "mcp", vendor: "mcp", name: "filesystem" },
+        title: "Filesystem",
+        items: [
+          {
+            kind: "tool",
+            name: "read_text_file",
+            title: "Read text file",
+            schema: {
+              type: "object",
+              properties: {
+                path: { type: "string" },
+              },
+              required: ["path"],
+              additionalProperties: false,
+            },
+          },
+        ],
+      }),
+  },
+  {
+    type: "capability.detached",
+    build: (meta) =>
+      agentUXEventBuilders.capabilityDetached(meta, {
+        capabilityId: "cap_mcp_filesystem",
+        reason: "hidden",
+        message: "Hidden from the capability tray.",
+      }),
+  },
+  {
+    type: "capability.suggested",
+    build: (meta) =>
+      agentUXEventBuilders.capabilitySuggested(meta, {
+        capabilityId: "cap_mcp_github",
+        kind: "bundle",
+        source: { kind: "mcp", vendor: "mcp", name: "github" },
+        title: "GitHub",
+        reason: "The current task references a GitHub repository.",
+      }),
+  },
+  {
     type: "heartbeat",
     build: (meta) =>
       agentUXEventBuilders.heartbeat(meta, {

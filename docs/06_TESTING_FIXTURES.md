@@ -51,6 +51,10 @@ fixtures/
     code-block-stream.events.jsonl
     duplicate-seq.events.jsonl
     missing-seq-gap.events.jsonl
+  client-events/
+    tool-approval-submitted.json
+  ui-artifacts/
+    contact-form.json
   provider-chunks/
     openai-basic.chunks.jsonl
     anthropic-tool.chunks.jsonl
@@ -108,6 +112,11 @@ data: {"protocol":"agent-ux","version":"0.1","id":"evt_2","runId":"run_1","seq":
 - missing seq 失败。
 - unknown type 失败。
 - payload 类型错误失败。
+- upstream client event validate、parse、stringify 通过。
+- client event 缺少 `clientId`、`clientSeq`、`correlationId` 时失败。
+- client event 的 `target` 必须是 `{ kind, id }`，不能是裸 string。
+- UI artifact 只接受 P0 的 `markdown`、`card`、`form` schema。
+- UI artifact action 必须有稳定 `actionId`。
 
 ### SSE
 

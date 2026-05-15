@@ -3,10 +3,15 @@ import {
   validateAgentUXEvent,
   type AgentUXEvent,
   type AgentUXEventType,
+  type AgentUXPayloadMetadata,
   type AgentUXUsage,
   type AgentUXValidationIssue,
   type AgentUXVisibility,
   type ArtifactKind,
+  type CapabilityDetachedReason,
+  type CapabilityItem,
+  type CapabilityKind,
+  type CapabilitySource,
   type RunErrorCategory,
   type StepKind,
   type TerminalStatus,
@@ -26,6 +31,7 @@ export type AgentUXToolCallStatus =
   | "error"
   | "cancelled";
 export type AgentUXArtifactStatus = "created" | "streaming" | TerminalStatus;
+export type AgentUXCapabilityStatus = "attached" | "suggested" | "detached";
 
 export type AgentUXConnectionState = {
   status: "active";
@@ -168,6 +174,24 @@ export type AgentUXArtifactState = {
   visibility?: AgentUXVisibility;
 };
 
+export type AgentUXCapabilityState = {
+  capabilityId: string;
+  kind: CapabilityKind;
+  source: CapabilitySource;
+  title: string;
+  description?: string;
+  items?: CapabilityItem[];
+  metadata?: AgentUXPayloadMetadata;
+  status: AgentUXCapabilityStatus;
+  suggestedReason?: string;
+  detachedReason?: CapabilityDetachedReason;
+  detachedMessage?: string;
+  createdAt: number;
+  updatedAt: number;
+  detachedAt?: number;
+  visibility?: AgentUXVisibility;
+};
+
 export type AgentUXStatePatchRecord = {
   patch: unknown;
   format: "json-patch" | "merge-patch" | "custom";
@@ -190,6 +214,7 @@ export type AgentUXRunState = {
   reasoning: Record<string, AgentUXReasoningState>;
   tools: Record<string, AgentUXToolCallState>;
   artifacts: Record<string, AgentUXArtifactState>;
+  capabilities: Record<string, AgentUXCapabilityState>;
   errors: AgentUXErrorState[];
   state?: unknown;
   statePatches: AgentUXStatePatchRecord[];
@@ -630,6 +655,12 @@ function reduceRunEvent(
       return stampRun(upsertArtifactDelta(run, event), event);
     case "artifact.finished":
       return stampRun(upsertArtifactFinished(run, event), event);
+    case "capability.attached":
+      return stampRun(upsertCapabilityAttached(run, event), event);
+    case "capability.detached":
+      return stampRun(upsertCapabilityDetached(run, event), event);
+    case "capability.suggested":
+      return stampRun(upsertCapabilitySuggested(run, event), event);
     case "heartbeat":
       return stampRun(
         {
@@ -1110,6 +1141,88 @@ function upsertArtifactFinished(
   };
 }
 
+function upsertCapabilityAttached(
+  run: AgentUXRunState,
+  event: Extract<AgentUXEvent, { type: "capability.attached" }>,
+): AgentUXRunState {
+  const existing = run.capabilities[event.payload.capabilityId];
+  const capability: AgentUXCapabilityState = {
+    capabilityId: event.payload.capabilityId,
+    kind: event.payload.kind,
+    source: event.payload.source,
+    title: event.payload.title,
+    description: event.payload.description,
+    items: event.payload.items,
+    metadata: event.payload.metadata,
+    status: "attached",
+    createdAt: existing?.createdAt ?? event.ts,
+    updatedAt: event.ts,
+    ...visibilityProperty(mergeVisibility(existing?.visibility, event.visibility)),
+  };
+
+  return {
+    ...run,
+    updatedAt: event.ts,
+    capabilities: { ...run.capabilities, [capability.capabilityId]: capability },
+  };
+}
+
+function upsertCapabilitySuggested(
+  run: AgentUXRunState,
+  event: Extract<AgentUXEvent, { type: "capability.suggested" }>,
+): AgentUXRunState {
+  const existing = run.capabilities[event.payload.capabilityId];
+  const capability: AgentUXCapabilityState = {
+    capabilityId: event.payload.capabilityId,
+    kind: event.payload.kind,
+    source: event.payload.source,
+    title: event.payload.title,
+    description: event.payload.description,
+    items: event.payload.items,
+    metadata: event.payload.metadata,
+    status: "suggested",
+    suggestedReason: event.payload.reason,
+    createdAt: existing?.createdAt ?? event.ts,
+    updatedAt: event.ts,
+    ...visibilityProperty(mergeVisibility(existing?.visibility, event.visibility)),
+  };
+
+  return {
+    ...run,
+    updatedAt: event.ts,
+    capabilities: { ...run.capabilities, [capability.capabilityId]: capability },
+  };
+}
+
+function upsertCapabilityDetached(
+  run: AgentUXRunState,
+  event: Extract<AgentUXEvent, { type: "capability.detached" }>,
+): AgentUXRunState {
+  const existing = run.capabilities[event.payload.capabilityId];
+  const capability: AgentUXCapabilityState = {
+    capabilityId: event.payload.capabilityId,
+    kind: existing?.kind ?? "custom",
+    source: existing?.source ?? { kind: "custom" },
+    title: existing?.title ?? event.payload.capabilityId,
+    description: existing?.description,
+    items: existing?.items,
+    metadata: event.payload.metadata ?? existing?.metadata,
+    status: "detached",
+    detachedReason: event.payload.reason,
+    detachedMessage: event.payload.message,
+    createdAt: existing?.createdAt ?? event.ts,
+    updatedAt: event.ts,
+    detachedAt: event.ts,
+    ...visibilityProperty(mergeVisibility(existing?.visibility, event.visibility)),
+  };
+
+  return {
+    ...run,
+    updatedAt: event.ts,
+    capabilities: { ...run.capabilities, [capability.capabilityId]: capability },
+  };
+}
+
 function applySmoothPatch(state: AgentUXState, patch: AgentUXSmoothPatch): AgentUXState {
   for (const run of Object.values(state.runs)) {
     const text = run.texts[patch.textId];
@@ -1157,6 +1270,7 @@ function createRunState(runId: string): AgentUXRunState {
     reasoning: {},
     tools: {},
     artifacts: {},
+    capabilities: {},
     errors: [],
     statePatches: [],
     ordering: {

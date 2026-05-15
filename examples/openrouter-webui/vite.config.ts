@@ -5,12 +5,19 @@ import { defineConfig, type Plugin } from "vite";
 
 const root = dirname(fileURLToPath(import.meta.url));
 
+export function isOpenRouterApiPath(url: string | undefined): boolean {
+  const pathname = new URL(url ?? "/", "http://agent-ux.local").pathname;
+  return pathname === "/api/runs" ||
+    pathname === "/api/client-events" ||
+    pathname === "/agent-ux/client-events";
+}
+
 function openRouterApiPlugin(): Plugin {
   return {
     name: "agent-ux-openrouter-api",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (!req.url?.startsWith("/api/runs")) {
+        if (!isOpenRouterApiPath(req.url)) {
           next();
           return;
         }

@@ -8,6 +8,9 @@ import {
   type ArtifactCreatedPayload,
   type ArtifactDeltaPayload,
   type ArtifactFinishedPayload,
+  type CapabilityAttachedPayload,
+  type CapabilityDetachedPayload,
+  type CapabilitySuggestedPayload,
   type HeartbeatPayload,
   type ReasoningFinishedPayload,
   type ReasoningStatusPayload,
@@ -171,6 +174,21 @@ export const createArtifactFinishedEvent = (
   payload: ArtifactFinishedPayload,
 ) => buildAgentUXEvent("artifact.finished", meta, payload);
 
+export const createCapabilityAttachedEvent = (
+  meta: AgentUXEventBuilderMeta,
+  payload: CapabilityAttachedPayload,
+) => buildAgentUXEvent("capability.attached", meta, payload);
+
+export const createCapabilityDetachedEvent = (
+  meta: AgentUXEventBuilderMeta,
+  payload: CapabilityDetachedPayload,
+) => buildAgentUXEvent("capability.detached", meta, payload);
+
+export const createCapabilitySuggestedEvent = (
+  meta: AgentUXEventBuilderMeta,
+  payload: CapabilitySuggestedPayload,
+) => buildAgentUXEvent("capability.suggested", meta, payload);
+
 export const createHeartbeatEvent = (meta: AgentUXEventBuilderMeta, payload: HeartbeatPayload) =>
   buildAgentUXEvent("heartbeat", meta, payload);
 
@@ -199,5 +217,8 @@ export const agentUXEventBuilders = {
   artifactCreated: createArtifactCreatedEvent,
   artifactDelta: createArtifactDeltaEvent,
   artifactFinished: createArtifactFinishedEvent,
+  capabilityAttached: createCapabilityAttachedEvent,
+  capabilityDetached: createCapabilityDetachedEvent,
+  capabilitySuggested: createCapabilitySuggestedEvent,
   heartbeat: createHeartbeatEvent,
 } as const;

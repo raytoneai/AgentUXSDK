@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "0.1",
+  "kind": "form",
+  "title": "Contact",
+  "description": "Collect a contact email before the agent continues.",
+  "fields": [
+    {
+      "name": "email",
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "valueSchema": {
+        "type": "string",
+        "minLength": 3
+      }
+    },
+    {
+      "name": "notify",
+      "label": "Notify me",
+      "type": "boolean",
+      "defaultValue": true
+    }
+  ],
+  "submitAction": {
+    "actionId": "submit_contact",
+    "label": "Submit",
+    "intent": "primary",
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "notify": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "email"
+      ]
+    }
+  }
+}

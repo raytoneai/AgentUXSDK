@@ -8,6 +8,7 @@ import {
   type AgentUXEventBuilderMeta,
 } from "@agent-ux/protocol";
 import {
+  parseAgentUXEventJSONL,
   replayAgentUXEvents,
   type AgentUXMessageState,
   type AgentUXRunState,
@@ -109,6 +110,85 @@ describe("Agent UX render-core view model", () => {
     ]);
   });
 
+  it("exposes P0 UI artifact data for headless rendering", () => {
+    const fixture = readFileSync(
+      new URL("../../../fixtures/events/ui-artifact-form.events.jsonl", import.meta.url),
+      "utf8",
+    );
+    const state = replayAgentUXEvents(parseAgentUXEventJSONL(fixture));
+
+    const artifact = createAgentUXViewModel(state).timeline.find((item) => item.kind === "artifact");
+
+    expect(artifact).toMatchObject({
+      kind: "artifact",
+      id: "art_contact",
+      title: "Contact form",
+      artifactKind: "ui",
+      status: "success",
+      uri: "memory://art_contact",
+      data: {
+        schemaVersion: "0.1",
+        kind: "form",
+        title: "Contact",
+        submitAction: {
+          actionId: "submit_contact",
+          label: "Submit",
+        },
+      },
+    });
+  });
+
+  it("exposes capability tray items and hides UI-only hidden detachments", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.capabilityAttached(meta(2), {
+        capabilityId: "cap_mcp_filesystem",
+        kind: "bundle",
+        source: { kind: "mcp", vendor: "mcp", name: "filesystem" },
+        title: "Filesystem",
+        items: [{ kind: "tool", name: "read_text_file", title: "Read text file" }],
+      }),
+      agentUXEventBuilders.capabilitySuggested(meta(3), {
+        capabilityId: "cap_mcp_github",
+        kind: "bundle",
+        source: { kind: "mcp", vendor: "mcp", name: "github" },
+        title: "GitHub",
+        reason: "The current task references a GitHub repository.",
+      }),
+      agentUXEventBuilders.capabilityAttached(meta(4), {
+        capabilityId: "cap_hidden",
+        kind: "tool",
+        source: { kind: "custom", name: "hidden" },
+        title: "Hidden tool",
+      }),
+      agentUXEventBuilders.capabilityDetached(meta(5), {
+        capabilityId: "cap_hidden",
+        reason: "hidden",
+      }),
+      agentUXEventBuilders.capabilityDetached(meta(6), {
+        capabilityId: "cap_mcp_filesystem",
+        reason: "unavailable",
+        message: "Filesystem server disconnected.",
+      }),
+    ]);
+
+    expect(state.runs.run_render.capabilities.cap_hidden?.status).toBe("detached");
+    expect(createAgentUXViewModel(state).capabilities).toEqual([
+      expect.objectContaining({
+        id: "cap_mcp_filesystem",
+        title: "Filesystem",
+        status: "detached",
+        detachedReason: "unavailable",
+      }),
+      expect.objectContaining({
+        id: "cap_mcp_github",
+        title: "GitHub",
+        status: "suggested",
+        reason: "The current task references a GitHub repository.",
+      }),
+    ]);
+  });
+
   it("sorts timeline items deterministically when timestamps tie", () => {
     const messageA: AgentUXMessageState = {
       messageId: "msg_a",
@@ -145,6 +225,7 @@ describe("Agent UX render-core view model", () => {
           reasoning: {},
           tools: {},
           artifacts: {},
+          capabilities: {},
           errors: [],
           statePatches: [],
           ordering: { gaps: [], droppedEvents: [], lateEvents: [] },

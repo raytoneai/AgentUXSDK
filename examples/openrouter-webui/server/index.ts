@@ -8,13 +8,21 @@ import {
   normalizeAgentUXAdapterChunks,
   type AgentUXAdapterContext,
 } from "@agent-ux/adapters-core";
-import type { AgentUXEvent } from "@agent-ux/protocol";
+import {
+  agentUXEventBuilders,
+  validateAgentUXUIArtifact,
+  validateAgentUXClientEvent,
+  type AgentUXClientEvent,
+  type AgentUXEvent,
+  type AgentUXUIArtifact,
+} from "@agent-ux/protocol";
 import {
   createAgentUXSSEWriter,
   type AgentUXSSEWriter,
 } from "@agent-ux/transport-sse";
 
 import {
+  executeDemoOpenRouterTool,
   invalidRunRequestChunk,
   missingOpenRouterApiKeyChunk,
   resumeBufferMissChunk,
@@ -22,6 +30,7 @@ import {
 } from "./agentux-stream";
 import {
   DEMO_OPENROUTER_TOOL_CHOICE,
+  DEMO_OPENROUTER_TOOL_NAME,
   DEMO_OPENROUTER_TOOLS,
   DEFAULT_OPENROUTER_MODEL,
   streamOpenRouterChatCompletions,
@@ -32,6 +41,7 @@ const envPath = resolve(dirname(fileURLToPath(import.meta.url)), "../.env");
 const maxEventsPerRun = 200;
 const maxSessions = 20;
 const heartbeatMs = 10_000;
+const clientEventDedupeWindowMs = 60_000;
 
 export type RunRequestBody = {
   prompt?: unknown;
@@ -39,6 +49,8 @@ export type RunRequestBody = {
   runId?: unknown;
   afterSeq?: unknown;
   demoTool?: unknown;
+  demoArtifact?: unknown;
+  demoCapability?: unknown;
 };
 
 export type OpenRouterExampleEnv = {
@@ -60,18 +72,103 @@ type RunSession = {
   runId: string;
   events: AgentUXEvent[];
   subscribers: Set<RunSubscriber>;
+  pendingToolApprovals: Map<string, PendingToolApproval>;
+  pendingCapabilityAttachments: Map<string, PendingCapabilityAttachment>;
   terminal: boolean;
   started: boolean;
   abortController?: AbortController;
 };
 
+type PendingToolApproval = {
+  toolCallId: string;
+  name: string;
+  args?: unknown;
+};
+
+type PendingCapabilityAttachment = {
+  capabilityId: string;
+};
+
+type ClientEventResponseBody = {
+  accepted: boolean;
+  duplicate: boolean;
+  correlationId?: string;
+  runId?: string;
+  lastSeq?: number;
+  error?: string | {
+    code: string;
+    message: string;
+  };
+  errors?: unknown;
+};
+
+type ProcessedClientEvent = {
+  createdAt: number;
+  statusCode: number;
+  body: ClientEventResponseBody;
+};
+
 const sessions = new Map<string, RunSession>();
+// Example-local, in-memory idempotency cache. Production servers should use
+// durable storage with TTL semantics, such as Redis or a database table.
+const processedClientEvents = new Map<string, ProcessedClientEvent>();
+const demoToolRegistry = new Map<string, typeof executeDemoOpenRouterTool>([
+  [DEMO_OPENROUTER_TOOL_NAME, executeDemoOpenRouterTool],
+]);
+const demoUIArtifact = {
+  schemaVersion: "0.1",
+  kind: "form",
+  title: "Contact",
+  description: "Collect a contact email before the agent continues.",
+  fields: [
+    {
+      name: "email",
+      label: "Email",
+      type: "text",
+      required: true,
+      valueSchema: {
+        type: "string",
+        minLength: 3,
+      },
+    },
+    {
+      name: "notify",
+      label: "Notify me",
+      type: "boolean",
+      defaultValue: true,
+    },
+  ],
+  submitAction: {
+    actionId: "submit_contact",
+    label: "Submit",
+    intent: "primary",
+    payloadSchema: {
+      type: "object",
+      properties: {
+        email: { type: "string" },
+        notify: { type: "boolean" },
+      },
+      required: ["email"],
+    },
+  },
+} satisfies AgentUXUIArtifact;
 
 export async function handleApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<boolean> {
   const url = new URL(req.url ?? "/", "http://agent-ux.local");
+  if (url.pathname === "/api/client-events" || url.pathname === "/agent-ux/client-events") {
+    if (req.method !== "POST") {
+      res.writeHead(405, { Allow: "POST" });
+      res.end("Method Not Allowed");
+      return true;
+    }
+
+    await handleClientEventRequest(req, res);
+    return true;
+  }
+
   if (url.pathname !== "/api/runs") {
     return false;
   }
@@ -88,6 +185,8 @@ export async function handleApiRequest(
   const prompt = stringValue(body.prompt);
   const model = stringValue(body.model) ?? loadOpenRouterEnv().model;
   const demoTool = booleanValue(body.demoTool);
+  const demoArtifact = booleanValue(body.demoArtifact);
+  const demoCapability = booleanValue(body.demoCapability);
 
   if (requestedRunId && !prompt) {
     const session = sessions.get(requestedRunId);
@@ -113,6 +212,16 @@ export async function handleApiRequest(
   const runId = createRunId();
   const session = createSession(runId);
   attachSubscriber(req, res, session, afterSeq);
+  if (demoCapability) {
+    startDemoCapabilityRun(session);
+    return true;
+  }
+
+  if (demoArtifact) {
+    startDemoArtifactRun(session);
+    return true;
+  }
+
   startOpenRouterRun(session, {
     apiKey: env.apiKey,
     model,
@@ -164,6 +273,8 @@ function createSession(runId: string): RunSession {
     runId,
     events: [],
     subscribers: new Set(),
+    pendingToolApprovals: new Map(),
+    pendingCapabilityAttachments: new Map(),
     terminal: false,
     started: false,
   };
@@ -289,15 +400,359 @@ function startOpenRouterRun(
           toolChoice: options.demoTool ? DEMO_OPENROUTER_TOOL_CHOICE : undefined,
         }),
         context,
-        { model: options.model, executeDemoTools: options.demoTool },
+        { model: options.model, executeDemoTools: false },
       );
 
     for await (const event of events) {
       publishEvent(session, event);
     }
 
-    closeSession(session);
+    session.abortController = undefined;
+    if (session.pendingToolApprovals.size === 0) {
+      closeSession(session);
+    }
   })();
+}
+
+function startDemoArtifactRun(session: RunSession): void {
+  if (session.started) {
+    return;
+  }
+  session.started = true;
+
+  const validation = validateAgentUXUIArtifact(demoUIArtifact);
+  if (!validation.ok) {
+    publishEvent(session, agentUXEventBuilders.runStarted(nextEventMeta(session), {
+      title: "UI artifact demo",
+    }));
+    publishEvent(session, agentUXEventBuilders.runError(nextEventMeta(session), {
+      code: "INVALID_DEMO_UI_ARTIFACT",
+      category: "parser",
+      retryable: false,
+      userMessage: "The demo UI artifact is invalid.",
+      developerMessage: JSON.stringify(validation.errors),
+    }));
+    closeSession(session);
+    return;
+  }
+
+  publishEvent(session, agentUXEventBuilders.runStarted(nextEventMeta(session), {
+    title: "UI artifact demo",
+  }));
+  publishEvent(session, agentUXEventBuilders.artifactCreated(nextEventMeta(session), {
+    artifactId: "art_contact",
+    kind: "ui",
+    title: "Contact form",
+    mimeType: "application/vnd.agent-ux.ui+json",
+  }));
+  publishEvent(session, agentUXEventBuilders.artifactDelta(nextEventMeta(session), {
+    artifactId: "art_contact",
+    format: "json",
+    delta: validation.artifact,
+  }));
+  publishEvent(session, agentUXEventBuilders.artifactFinished(nextEventMeta(session), {
+    artifactId: "art_contact",
+    status: "success",
+    uri: "memory://art_contact",
+  }));
+  publishEvent(session, agentUXEventBuilders.runFinished(nextEventMeta(session), {}));
+  closeSession(session);
+}
+
+function startDemoCapabilityRun(session: RunSession): void {
+  if (session.started) {
+    return;
+  }
+  session.started = true;
+
+  session.pendingCapabilityAttachments.set("cap_mcp_github", {
+    capabilityId: "cap_mcp_github",
+  });
+
+  publishEvent(session, agentUXEventBuilders.runStarted(nextEventMeta(session), {
+    title: "Capability demo",
+  }));
+  publishEvent(session, agentUXEventBuilders.capabilityAttached(nextEventMeta(session), {
+    capabilityId: "cap_mcp_filesystem",
+    kind: "bundle",
+    source: { kind: "mcp", vendor: "mcp", name: "filesystem" },
+    title: "Filesystem",
+    description: "Filesystem tools and allowed-root descriptors available to this run.",
+    items: [
+      {
+        kind: "resource",
+        name: "allowed_directories",
+        title: "Allowed directories",
+      },
+      {
+        kind: "tool",
+        name: "read_text_file",
+        title: "Read text file",
+      },
+    ],
+  }));
+  publishEvent(session, agentUXEventBuilders.capabilitySuggested(nextEventMeta(session), {
+    capabilityId: "cap_mcp_github",
+    kind: "bundle",
+    source: { kind: "mcp", vendor: "mcp", name: "github" },
+    title: "GitHub",
+    description: "GitHub repository, issue, pull request, file, and search tools.",
+    reason: "The demo can attach a GitHub capability without calling OpenRouter.",
+    metadata: { auth: "required" },
+    items: [
+      {
+        kind: "tool",
+        name: "create_issue",
+        title: "Create issue",
+      },
+    ],
+  }));
+}
+
+async function handleClientEventRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const validation = validateAgentUXClientEvent(body);
+
+  if (!validation.ok) {
+    sendJSON(res, 400, {
+      accepted: false,
+      duplicate: false,
+      error: "Invalid Agent UX client event.",
+      errors: validation.errors,
+    });
+    return;
+  }
+
+  pruneProcessedClientEvents();
+  const event = validation.event;
+  const dedupeKey = clientEventDedupeKey(event);
+  const previous = processedClientEvents.get(dedupeKey);
+  if (previous) {
+    sendJSON(res, previous.statusCode, {
+      ...previous.body,
+      duplicate: true,
+    });
+    return;
+  }
+
+  const processed = processClientEvent(event);
+  processedClientEvents.set(dedupeKey, {
+    createdAt: Date.now(),
+    statusCode: processed.statusCode,
+    body: processed.body,
+  });
+  sendJSON(res, processed.statusCode, processed.body);
+}
+
+function processClientEvent(event: AgentUXClientEvent): Omit<ProcessedClientEvent, "createdAt"> {
+  if (event.type === "tool.call.approval.submitted") {
+    return processToolApprovalClientEvent(event);
+  }
+  if (event.type === "capability.attach.requested") {
+    return processCapabilityAttachClientEvent(event);
+  }
+
+  return {
+    statusCode: 202,
+    body: {
+      accepted: true,
+      duplicate: false,
+      correlationId: event.correlationId,
+    },
+  };
+}
+
+function processCapabilityAttachClientEvent(
+  event: Extract<AgentUXClientEvent, { type: "capability.attach.requested" }>,
+): Omit<ProcessedClientEvent, "createdAt"> {
+  if (event.target.kind !== "capability") {
+    return {
+      statusCode: 400,
+      body: {
+        accepted: false,
+        duplicate: false,
+        correlationId: event.correlationId,
+        error: {
+          code: "INVALID_CAPABILITY_TARGET",
+          message: "Capability attach events must target a capability.",
+        },
+      },
+    };
+  }
+
+  const session = findSessionWithPendingCapability(event.target.id);
+  const pending = session?.pendingCapabilityAttachments.get(event.target.id);
+  if (!session || !pending) {
+    return {
+      statusCode: 404,
+      body: {
+        accepted: false,
+        duplicate: false,
+        correlationId: event.correlationId,
+        error: {
+          code: "CAPABILITY_ATTACHMENT_NOT_FOUND",
+          message: "No pending capability attachment found.",
+        },
+      },
+    };
+  }
+
+  session.pendingCapabilityAttachments.delete(pending.capabilityId);
+  publishEvent(session, agentUXEventBuilders.capabilityAttached(nextEventMeta(session), {
+    capabilityId: pending.capabilityId,
+    kind: "bundle",
+    source: { kind: "mcp", vendor: "mcp", name: "github" },
+    title: "GitHub",
+    description: "GitHub repository, issue, pull request, file, and search tools.",
+    metadata: { correlationId: event.correlationId },
+    items: [
+      {
+        kind: "tool",
+        name: "create_issue",
+        title: "Create issue",
+      },
+    ],
+  }));
+  publishEvent(session, agentUXEventBuilders.capabilityDetached(nextEventMeta(session), {
+    capabilityId: "cap_mcp_filesystem",
+    reason: "unavailable",
+    message: "Filesystem capability disconnected after the demo attach.",
+    metadata: { correlationId: event.correlationId },
+  }));
+  publishEvent(session, agentUXEventBuilders.runFinished(nextEventMeta(session), {
+    metadata: { correlationId: event.correlationId },
+  }));
+  closeSession(session);
+  return clientEventAcceptedResponse(session, event);
+}
+
+function processToolApprovalClientEvent(
+  event: Extract<AgentUXClientEvent, { type: "tool.call.approval.submitted" }>,
+): Omit<ProcessedClientEvent, "createdAt"> {
+  if (event.target.kind !== "tool") {
+    return {
+      statusCode: 400,
+      body: {
+        accepted: false,
+        duplicate: false,
+        correlationId: event.correlationId,
+        error: "Tool approval events must target a tool.",
+      },
+    };
+  }
+
+  const session = findSessionWithPendingTool(event.target.id);
+  const pending = session?.pendingToolApprovals.get(event.target.id);
+  if (!session || !pending) {
+    return {
+      statusCode: 404,
+      body: {
+        accepted: false,
+        duplicate: false,
+        correlationId: event.correlationId,
+        error: "No pending tool approval found.",
+      },
+    };
+  }
+
+  if (!event.payload.approved) {
+    publishEvent(session, agentUXEventBuilders.toolCallFinished(nextEventMeta(session), {
+      toolCallId: pending.toolCallId,
+      status: "cancelled",
+      metadata: { correlationId: event.correlationId },
+    }));
+    finishRunIfNoPendingApprovals(session, event.correlationId);
+    return clientEventAcceptedResponse(session, event);
+  }
+
+  try {
+    const toolExecutor = demoToolRegistry.get(pending.name);
+    if (!toolExecutor) {
+      publishEvent(session, agentUXEventBuilders.toolCallError(nextEventMeta(session), {
+        toolCallId: pending.toolCallId,
+        code: "UNSUPPORTED_TOOL",
+        retryable: false,
+        userMessage: "This local example does not know how to execute the approved tool.",
+        developerMessage: `No demo tool registered for ${pending.name}.`,
+        metadata: { correlationId: event.correlationId },
+      }));
+      publishEvent(session, agentUXEventBuilders.toolCallFinished(nextEventMeta(session), {
+        toolCallId: pending.toolCallId,
+        status: "error",
+        metadata: { correlationId: event.correlationId },
+      }));
+      finishRunIfNoPendingApprovals(session, event.correlationId);
+      return clientEventAcceptedResponse(session, event);
+    }
+
+    publishEvent(session, agentUXEventBuilders.toolCallRunning(nextEventMeta(session), {
+      toolCallId: pending.toolCallId,
+      args: pending.args,
+      metadata: { correlationId: event.correlationId },
+    }));
+
+    const result = toolExecutor(pending.args);
+    publishEvent(session, agentUXEventBuilders.toolCallResult(nextEventMeta(session), {
+      toolCallId: pending.toolCallId,
+      result: result.result,
+      resultPreview: result.resultPreview,
+      metadata: { correlationId: event.correlationId },
+    }));
+    publishEvent(session, agentUXEventBuilders.toolCallFinished(nextEventMeta(session), {
+      toolCallId: pending.toolCallId,
+      status: "success",
+      metadata: { correlationId: event.correlationId },
+    }));
+  } catch (error) {
+    const developerMessage = error instanceof Error ? error.message : String(error);
+    publishEvent(session, agentUXEventBuilders.toolCallError(nextEventMeta(session), {
+      toolCallId: pending.toolCallId,
+      code: "DEMO_TOOL_ERROR",
+      retryable: false,
+      userMessage: "The demo tool failed.",
+      developerMessage,
+      raw: error instanceof Error ? { name: error.name, message: error.message } : error,
+      metadata: { correlationId: event.correlationId },
+    }));
+    publishEvent(session, agentUXEventBuilders.toolCallFinished(nextEventMeta(session), {
+      toolCallId: pending.toolCallId,
+      status: "error",
+      metadata: { correlationId: event.correlationId },
+    }));
+  }
+
+  finishRunIfNoPendingApprovals(session, event.correlationId);
+  return clientEventAcceptedResponse(session, event);
+}
+
+function clientEventAcceptedResponse(
+  session: RunSession,
+  event: AgentUXClientEvent,
+): Omit<ProcessedClientEvent, "createdAt"> {
+  return {
+    statusCode: 202,
+    body: {
+      accepted: true,
+      duplicate: false,
+      correlationId: event.correlationId,
+      runId: session.runId,
+      lastSeq: session.events.at(-1)?.seq,
+    },
+  };
+}
+
+function finishRunIfNoPendingApprovals(session: RunSession, correlationId: string): void {
+  if (session.pendingToolApprovals.size > 0 || session.terminal) {
+    return;
+  }
+
+  publishEvent(session, agentUXEventBuilders.runFinished(nextEventMeta(session), {
+    metadata: { correlationId },
+  }));
+  closeSession(session);
 }
 
 async function sendOneShotEventStream(
@@ -343,9 +798,62 @@ function publishEvent(session: RunSession, event: AgentUXEvent): void {
     session.terminal = true;
   }
 
+  if (event.type === "tool.call.awaiting_approval") {
+    session.pendingToolApprovals.set(event.payload.toolCallId, {
+      toolCallId: event.payload.toolCallId,
+      name: findToolName(session, event.payload.toolCallId),
+      args: event.payload.argsPreview,
+    });
+  }
+
+  if (event.type === "tool.call.finished") {
+    session.pendingToolApprovals.delete(event.payload.toolCallId);
+  }
+
   for (const subscriber of [...session.subscribers]) {
     sendToSubscriber(subscriber, event);
   }
+}
+
+function findToolName(session: RunSession, toolCallId: string): string {
+  for (let index = session.events.length - 1; index >= 0; index -= 1) {
+    const event = session.events[index];
+    if (event.type === "tool.call.started" && event.payload.toolCallId === toolCallId) {
+      return event.payload.name;
+    }
+  }
+
+  return "tool_call";
+}
+
+function findSessionWithPendingTool(toolCallId: string): RunSession | undefined {
+  for (const session of sessions.values()) {
+    if (session.pendingToolApprovals.has(toolCallId)) {
+      return session;
+    }
+  }
+
+  return undefined;
+}
+
+function findSessionWithPendingCapability(capabilityId: string): RunSession | undefined {
+  for (const session of sessions.values()) {
+    if (session.pendingCapabilityAttachments.has(capabilityId)) {
+      return session;
+    }
+  }
+
+  return undefined;
+}
+
+function nextEventMeta(session: RunSession): Parameters<typeof agentUXEventBuilders.runFinished>[0] {
+  const seq = (session.events.at(-1)?.seq ?? 0) + 1;
+  return {
+    id: `evt_${session.runId}_${seq}`,
+    runId: session.runId,
+    seq,
+    ts: Date.now(),
+  };
 }
 
 function sendToSubscriber(subscriber: RunSubscriber, event: AgentUXEvent): void {
@@ -399,6 +907,11 @@ function prepareSSEHeaders(res: ServerResponse): void {
 }
 
 async function readRunRequestBody(req: IncomingMessage): Promise<RunRequestBody> {
+  const body = await readJsonBody(req);
+  return isRecord(body) ? body as RunRequestBody : {};
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   let raw = "";
   for await (const chunk of req) {
     raw += typeof chunk === "string" ? chunk : chunk.toString("utf8");
@@ -412,10 +925,18 @@ async function readRunRequestBody(req: IncomingMessage): Promise<RunRequestBody>
   }
 
   try {
-    return JSON.parse(raw) as RunRequestBody;
+    return JSON.parse(raw) as unknown;
   } catch {
     return {};
   }
+}
+
+function sendJSON(res: ServerResponse, statusCode: number, body: unknown): void {
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-cache",
+  });
+  res.end(JSON.stringify(body));
 }
 
 function readDotEnv(path: string): Record<string, string> {
@@ -467,4 +988,20 @@ function pruneSessions(): void {
     }
     sessions.delete(first);
   }
+}
+
+function clientEventDedupeKey(event: AgentUXClientEvent): string {
+  return `${event.clientId}:${event.clientSeq}`;
+}
+
+function pruneProcessedClientEvents(now = Date.now()): void {
+  for (const [key, value] of processedClientEvents) {
+    if (now - value.createdAt > clientEventDedupeWindowMs) {
+      processedClientEvents.delete(key);
+    }
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
