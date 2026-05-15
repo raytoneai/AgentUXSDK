@@ -8,8 +8,9 @@ Use this section first after clearing context.
 
 Completed:
 
-- The repo is complete through M20.
+- The repo is complete through M21.
 - Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
+- The nine real SDK packages are release-shaped for `0.1.0`: package exports point to `dist`, build emits ESM JavaScript plus declarations, public publish metadata is present, and pack/publish dry-runs target only the real SDK packages.
 - `@agent-ux/transport-sse` now supports EventSource-compatible GET resume metadata, browser `message` payload ingestion, reconnect callbacks, gap buffering/recovery, transport-stall reconnect, and bounded reconnect attempts.
 - `@agent-ux/react` proves a hooks-only React wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
 - Sanitized live Anthropic Messages fixtures now cover text streaming, tool use, bad model, malformed request, and bad auth paths; the live bad-auth shape is covered by regression tests.
@@ -27,7 +28,8 @@ Not completed:
 - Full markdown rendering.
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
-- npm package publishing.
+- Actual npm package publishing.
+- Package-level README files, license metadata, repository metadata, provenance/signing, and CI release automation.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
 - Production multi-tool-call continuation aggregation.
@@ -37,7 +39,7 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Implement M21: release prep for v0.1.0. Remove or scope package private flags as needed, confirm package build outputs and exports, write user-facing README quick-start docs, set initial semver/package metadata, and run npm publish dry-run without changing protocol/runtime/provider behavior.
+Implement M22: build a React + Anthropic real example that consumes `@agent-ux/react`, exercises the live-validated Anthropic adapter shape through the canonical runtime/render-core path, and catches remaining SDK DX gaps without changing core protocol semantics.
 ```
 
 ## Completed Milestones
@@ -61,6 +63,7 @@ Implement M21: release prep for v0.1.0. Remove or scope package private flags as
 - M18 added sanitized live Anthropic Messages fixtures for text streaming, tool use, bad model, malformed request, and bad auth paths, then fixed live invalid API key normalization so it reports `category = "auth"` and `code = "invalid_api_key"`.
 - M19 added sanitized live Gemini GenerateContent fixtures for text streaming, function call, bad model, malformed request, and bad auth paths, then fixed cumulative-usage terminal detection, fallback tool call ids, broad rate-limit false positives, and invalid API key classification/code.
 - M20 redesigned the SSE client reconnect path around browser EventSource/GET constraints, added headerless resume metadata, EventSource message ingestion, gap buffering/recovery from the last contiguous seq, transport-stall reconnect, and bounded reconnect attempts.
+- M21 prepared the real SDK packages for a `0.1.0` npm release by adding dist builds, public package metadata, dist exports, release metadata tests, root README quick-start docs, and pack/publish dry-run scripts while keeping the LangChain placeholder private.
 
 Latest full verification:
 
@@ -72,8 +75,8 @@ Result:
 
 ```txt
 typecheck passed
-17 test files passed
-181 tests passed
+18 test files passed
+184 tests passed
 ```
 
 ## Completed Surface
@@ -89,6 +92,13 @@ Core packages:
 - `@agent-ux/adapters-anthropic`: Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, live bad-auth normalization, usage metadata, and raw/private reasoning-like field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/adapters-gemini`: GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, live Google status/reason error mapping, cumulative usage metadata, stable seq generation, and unknown/private provider field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/react`: hooks-only React wrapper proof exposing `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps React as a peer dependency.
+
+Release surface:
+
+- Publishable packages: `@agent-ux/protocol`, `@agent-ux/transport-sse`, `@agent-ux/runtime`, `@agent-ux/render-core`, `@agent-ux/adapters-core`, `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`, and `@agent-ux/react`.
+- Non-release private workspaces: repo root, `examples/openrouter-webui`, and historical placeholder `@agent-ux/adapters-langchain`.
+- `npm run build` emits ignored `dist/` artifacts for release packages.
+- `npm run pack:dry-run` and `npm run publish:dry-run` target only the nine publishable packages.
 
 Example:
 

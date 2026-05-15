@@ -1,4 +1,4 @@
-import type { AgentUXPayloadMetadata } from "./events";
+import type { AgentUXPayloadMetadata } from "./events.js";
 
 export const AGENT_UX_UI_ARTIFACT_KINDS = ["markdown", "card", "form"] as const;
 export const AGENT_UX_UI_ACTION_INTENTS = ["primary", "secondary", "destructive"] as const;

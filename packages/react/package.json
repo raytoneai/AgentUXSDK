@@ -1,20 +1,30 @@
 {
   "name": "@agent-ux/react",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "exports": {
     ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
   "dependencies": {
-    "@agent-ux/protocol": "0.0.0",
-    "@agent-ux/render-core": "0.0.0",
-    "@agent-ux/runtime": "0.0.0"
+    "@agent-ux/protocol": "0.1.0",
+    "@agent-ux/render-core": "0.1.0",
+    "@agent-ux/runtime": "0.1.0"
   },
   "peerDependencies": {
     "react": ">=18.3.0 || >=19.0.0"
+  },
+  "description": "Hooks-only React wrapper over the Agent UX runtime and render-core view model.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
   }
 }

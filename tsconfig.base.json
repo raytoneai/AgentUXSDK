@@ -14,6 +14,13 @@
     "noEmit": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "ignoreDeprecations": "6.0",
+    "baseUrl": ".",
+    "paths": {
+      "@agent-ux/*": [
+        "packages/*/src/index.ts"
+      ]
+    }
   }
 }

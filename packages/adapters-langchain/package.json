@@ -10,7 +10,7 @@
     }
   },
   "dependencies": {
-    "@agent-ux/adapters-core": "0.0.0",
-    "@agent-ux/protocol": "0.0.0"
+    "@agent-ux/adapters-core": "0.1.0",
+    "@agent-ux/protocol": "0.1.0"
   }
 }

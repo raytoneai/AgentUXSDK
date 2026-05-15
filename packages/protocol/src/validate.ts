@@ -20,8 +20,8 @@ import {
   TOOL_CALL_SAFETY_LEVELS,
   type AgentUXEvent,
   type AgentUXEventType,
-} from "./events";
-import { validateAgentUXJSONSchemaSubset } from "./ui-artifacts";
+} from "./events.js";
+import { validateAgentUXJSONSchemaSubset } from "./ui-artifacts.js";
 
 export type AgentUXValidationIssue = {
   path: string;

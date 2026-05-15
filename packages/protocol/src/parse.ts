@@ -1,5 +1,5 @@
-import type { AgentUXEvent } from "./events";
-import { validateAgentUXEvent, type AgentUXValidationIssue } from "./validate";
+import type { AgentUXEvent } from "./events.js";
+import { validateAgentUXEvent, type AgentUXValidationIssue } from "./validate.js";
 
 export class AgentUXParseError extends Error {
   constructor(message: string) {

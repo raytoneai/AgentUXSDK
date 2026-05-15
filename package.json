@@ -1,15 +1,18 @@
 {
   "name": "agent-ux-sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
+    "build": "node scripts/build-packages.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run build && npm run typecheck && npm test",
+    "pack:dry-run": "npm pack --dry-run --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react",
+    "publish:dry-run": "npm publish --dry-run --access public --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react"
   },
   "devDependencies": {
     "@types/node": "^25.7.0",

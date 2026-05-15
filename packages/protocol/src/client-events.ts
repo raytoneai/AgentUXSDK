@@ -5,7 +5,7 @@ import {
   type AgentUXPayloadMetadata,
   type AgentUXProtocol,
   type AgentUXVersion,
-} from "./events";
+} from "./events.js";
 
 export const AGENT_UX_CLIENT_EVENT_TYPES = [
   "input.submit",

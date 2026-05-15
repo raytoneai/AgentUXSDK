@@ -4,6 +4,36 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M21 - Release Prep
+
+Added:
+
+- Added a package build pipeline that emits ESM JavaScript, declarations, declaration maps, and source maps into each release package `dist/` directory.
+- Added root README quick-start docs covering packages, install, runtime/render-core usage, SSE resume, and development verification commands.
+- Added release metadata tests for publishable package flags, `dist` exports, `0.1.0` internal dependency pins, and private non-release workspaces.
+- Added explicit `pack:dry-run` and `publish:dry-run` scripts for the nine real SDK packages.
+
+Changed:
+
+- Set root and real SDK package versions to `0.1.0`.
+- Removed `private: true` from real SDK packages and added public publish metadata, `main`, `types`, `files`, and `sideEffects` fields.
+- Kept `@agent-ux/adapters-langchain`, the OpenRouter example, and the repo root private.
+- Pointed public package exports at `dist/index.js` and `dist/index.d.ts` while keeping local tests/typecheck mapped to source.
+
+Kept out:
+
+- Did not publish packages to npm.
+- Did not add licenses, repository metadata, CI release automation, provenance/signing, or package-level README files.
+- Did not change protocol, runtime, render-core, provider adapter, React wrapper, or example behavior.
+
+Verified:
+
+- `npm run build` emits `dist/` for every release package.
+- Node ESM imports all nine release package entrypoints from `dist`.
+- `npm run pack:dry-run` packs only the nine release packages with `dist` and `package.json` contents.
+- `npm run publish:dry-run` reports dry-run publish success for all nine release packages.
+- `npm run check` passes with 18 test files and 184 tests.
+
 ### M20 - SSE EventSource Reconnect Recovery
 
 Added:

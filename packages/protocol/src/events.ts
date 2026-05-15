@@ -1,4 +1,4 @@
-import type { AgentUXJSONSchemaSubset } from "./ui-artifacts";
+import type { AgentUXJSONSchemaSubset } from "./ui-artifacts.js";
 
 export const AGENT_UX_PROTOCOL = "agent-ux" as const;
 export const AGENT_UX_VERSION = "0.1" as const;

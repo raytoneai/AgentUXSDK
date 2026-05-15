@@ -33,7 +33,7 @@ import {
   type ToolCallResultPayload,
   type ToolCallRunningPayload,
   type ToolCallStartedPayload,
-} from "./events";
+} from "./events.js";
 
 export type AgentUXEventBuilderMeta = {
   id: string;
