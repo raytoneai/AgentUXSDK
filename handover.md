@@ -262,23 +262,32 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## Recommended Next Step
 
-M17 should either add another fixture-only framework shape or harden adapter-core around a gap exposed by real fixtures. The shortest path is a fixture-only LangChain/LangGraph adapter because Anthropic and Gemini now prove the core is not limited to OpenAI/OpenRouter-shaped streams.
+M17 should prove the framework-neutral rendering claim with a minimal React headless wrapper. Provider shapes are now sufficiently covered by OpenAI Responses, Anthropic Messages, and Gemini GenerateContent; another OpenAI-compatible provider adapter would add little signal.
 
 Recommended scope:
 
-- Pick one non-OpenAI, non-Anthropic, non-Gemini stream shape from `docs/04_MODEL_ADAPTERS.md`.
-- Add recorded or handwritten provider chunks under `fixtures/provider-chunks/`.
-- Normalize into canonical Agent UX events through `@agent-ux/adapters-core`.
-- Cover text streaming, tool/function argument aggregation, provider error normalization, usage metadata when available, seq monotonicity, and private reasoning filtering if encountered.
-- Compare canonical output against existing adapter-core/OpenAI expectations where semantics overlap.
+- Add `@agent-ux/react` as a package for headless hooks only, not a component library.
+- Keep React isolated to that package. Core packages must not gain React, DOM, Next, Vercel, or UI framework dependencies.
+- Depend only on `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core`; do not depend on SSE transport or provider adapters.
+- Expose a minimal public API such as `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`.
+- Prove hooks consume canonical Agent UX events and render-core view models, not provider streams.
+- Cover deterministic replay, rerender behavior, unsubscribe on unmount, visibility policy, text/tool/error timeline projection, and package boundary dependency checks.
 
 Keep out of M17 unless explicitly chosen:
 
+- Component library work.
+- Styling/design-system work.
+- SSE transport integration.
+- Provider adapter integration.
 - Live provider smoke tests.
-- Kimi, LM Studio, or generic OpenAI-compatible adapter work.
-- React/Vue/Svelte wrapper work.
+- LangChain/LangGraph adapter work.
+- DeepSeek, Kimi, Qwen, LM Studio, or generic OpenAI-compatible adapter work.
 - Harness extraction.
 - Markdown renderer work.
 - EventSource transport redesign.
 - Publishing/package build changes.
 - Reusable tool registry/runtime APIs.
+
+Recommended M18 candidate:
+
+- Add a fixture-only LangChain/LangGraph adapter if adapter-core still needs pressure from a framework-event stream shape (`on_chat_model_stream`, `on_tool_start`, graph node progress, `state.patch` / `state.snapshot`).
