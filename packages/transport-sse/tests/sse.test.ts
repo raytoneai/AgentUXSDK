@@ -49,6 +49,25 @@ const textDelta = (seq = 2) =>
 
 const runFinished = (seq = 3) => agentUXEventBuilders.runFinished(meta(seq));
 
+const toolAwaitingApproval = (seq = 2) =>
+  agentUXEventBuilders.toolCallAwaitingApproval(meta(seq), {
+    toolCallId: "tool_1",
+    prompt: "Approve the tool call.",
+  });
+
+const toolRunning = (seq = 3) =>
+  agentUXEventBuilders.toolCallRunning(meta(seq), {
+    toolCallId: "tool_1",
+  });
+
+const capabilitySuggested = (seq = 2) =>
+  agentUXEventBuilders.capabilitySuggested(meta(seq), {
+    capabilityId: "cap_1",
+    kind: "bundle",
+    source: { kind: "mcp", vendor: "mcp", name: "github" },
+    title: "GitHub",
+  });
+
 describe("SSE encoding", () => {
   it("encodes Agent UX events as named SSE events using seq as the SSE id", () => {
     const event = textDelta(2);
@@ -270,6 +289,83 @@ describe("SSE client controller", () => {
       status: "stalled",
       stall: { kind: "model" },
     });
+  });
+
+  it("pauses model stalls while a tool call is waiting for user approval", () => {
+    vi.useFakeTimers();
+
+    const errors: AgentUXTransportError[] = [];
+    const client = new AgentUXSSEClient({
+      url: "https://example.test/events",
+      heartbeatTimeoutMs: 1000,
+      modelStallTimeoutMs: 100,
+      onEvent: () => undefined,
+      onError: (error) => errors.push(error),
+    });
+
+    client.open();
+    client.consume(encodeSSEEvent(runStarted(1)));
+    client.consume(encodeSSEEvent(toolAwaitingApproval(2)));
+    client.consume(encodeSSEHeartbeat(1760000000100));
+    vi.advanceTimersByTime(101);
+
+    expect(client.connection).toMatchObject({
+      status: "open",
+      lastSeq: 2,
+    });
+    expect(errors).toEqual([]);
+  });
+
+  it("resumes model stall detection after user approval advances the tool call", () => {
+    vi.useFakeTimers();
+
+    const errors: AgentUXTransportError[] = [];
+    const client = new AgentUXSSEClient({
+      url: "https://example.test/events",
+      heartbeatTimeoutMs: 1000,
+      modelStallTimeoutMs: 100,
+      onEvent: () => undefined,
+      onError: (error) => errors.push(error),
+    });
+
+    client.open();
+    client.consume(encodeSSEEvent(runStarted(1)));
+    client.consume(encodeSSEEvent(toolAwaitingApproval(2)));
+    vi.advanceTimersByTime(101);
+    client.consume(encodeSSEEvent(toolRunning(3)));
+    vi.advanceTimersByTime(101);
+
+    expect(client.connection).toMatchObject({
+      status: "stalled",
+      stall: { kind: "model" },
+      lastSeq: 3,
+    });
+    expect(errors.map((error) => error.code)).toEqual(["model_stall"]);
+  });
+
+  it("pauses model stalls while a capability suggestion is waiting for user action", () => {
+    vi.useFakeTimers();
+
+    const errors: AgentUXTransportError[] = [];
+    const client = new AgentUXSSEClient({
+      url: "https://example.test/events",
+      heartbeatTimeoutMs: 1000,
+      modelStallTimeoutMs: 100,
+      onEvent: () => undefined,
+      onError: (error) => errors.push(error),
+    });
+
+    client.open();
+    client.consume(encodeSSEEvent(runStarted(1)));
+    client.consume(encodeSSEEvent(capabilitySuggested(2)));
+    client.consume(encodeSSEHeartbeat(1760000000100));
+    vi.advanceTimersByTime(101);
+
+    expect(client.connection).toMatchObject({
+      status: "open",
+      lastSeq: 2,
+    });
+    expect(errors).toEqual([]);
   });
 
   it("does not notify connection subscribers for raw partial chunks", () => {

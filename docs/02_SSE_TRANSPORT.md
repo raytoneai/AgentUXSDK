@@ -152,6 +152,8 @@ UI 状态建议：模型仍在处理、工具仍在运行。
 
 默认阈值建议：8s 到 20s，按产品可配置。
 
+如果最新业务事件明确表示系统正在等待用户操作，例如 `tool.call.awaiting_approval` 或 `capability.suggested`，客户端应暂停 model stall 计时。后续收到 `tool.call.running`、text delta 或其他业务进展后再恢复计时。
+
 ### Visual stall
 
 视觉层 token 输出不均匀，不属于 SSE transport。由 `docs/03_CLIENT_RUNTIME.md` 的 visual smoother 解决。

@@ -50,6 +50,7 @@ let transportError: AgentUXTransportError | undefined;
 let currentRunId: string | undefined;
 let lastSeq: number | undefined;
 let running = false;
+let localRunStatusOverride: string | undefined;
 let clientSeq = Number(window.localStorage.getItem("agent-ux-client-seq") ?? "0");
 const clientId = getOrCreateClientId();
 const pendingClientActions = new Set<string>();
@@ -65,6 +66,9 @@ form.addEventListener("submit", (event) => {
 stopButton.addEventListener("click", () => {
   abortController?.abort();
   running = false;
+  localRunStatusOverride = "cancelled";
+  transportError = undefined;
+  connection = connection ? { ...connection, status: "closed", stall: undefined } : { status: "closed" };
   render();
 });
 
@@ -81,6 +85,7 @@ async function startRun(options: { resume: boolean }): Promise<void> {
 
   localError = undefined;
   transportError = undefined;
+  localRunStatusOverride = undefined;
 
   if (!options.resume) {
     runtime.reset();
@@ -100,6 +105,8 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     heartbeatTimeoutMs: 20_000,
     modelStallTimeoutMs: 12_000,
     onEvent(event) {
+      localRunStatusOverride = undefined;
+      transportError = undefined;
       currentRunId = event.runId;
       lastSeq = event.seq;
       events = [...events, event].slice(-80);
@@ -183,7 +190,7 @@ function render(): void {
 
   connectionStatus.textContent = connectionLabel(connection);
   connectionStatus.dataset.status = connection?.status ?? "idle";
-  runStatus.textContent = viewModel.status;
+  runStatus.textContent = localRunStatusOverride ?? viewModel.status;
   lastSeqNode.textContent = lastSeq === undefined ? "-" : String(lastSeq);
   runIdNode.textContent = currentRunId ?? viewModel.runId ?? "-";
 
@@ -656,6 +663,7 @@ async function submitToolApproval(toolCallId: string, approved: boolean): Promis
     pendingClientActions.delete(toolCallId);
     localError = error instanceof Error ? error.message : "Unknown client event error.";
   } finally {
+    pendingClientActions.delete(toolCallId);
     render();
   }
 }

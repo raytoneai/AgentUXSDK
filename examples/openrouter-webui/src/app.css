@@ -401,11 +401,13 @@ button:disabled {
   display: grid;
   align-content: start;
   gap: 16px;
+  min-width: 0;
   padding: 18px;
 }
 
 .side-panel section,
 .debug-panel {
+  min-width: 0;
   border-bottom: 1px solid var(--border);
   padding-bottom: 14px;
 }
@@ -429,6 +431,7 @@ summary {
 
 .debug-panel pre {
   overflow: auto;
+  max-width: 100%;
   max-height: 360px;
   margin: 10px 0 0;
   border-radius: 8px;

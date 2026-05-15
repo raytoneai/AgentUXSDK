@@ -431,7 +431,11 @@ export class AgentUXSSEClient {
     });
 
     if (!isHeartbeat) {
-      this.resetModelTimer();
+      if (pausesModelStall(event)) {
+        this.clearModelTimer();
+      } else {
+        this.resetModelTimer();
+      }
     }
     this.resetTransportTimer();
 
@@ -524,6 +528,10 @@ export class AgentUXSSEClient {
       this.options.onConnectionChange?.({ ...this.connection });
     }
   }
+}
+
+function pausesModelStall(event: AgentUXEvent): boolean {
+  return event.type === "tool.call.awaiting_approval" || event.type === "capability.suggested";
 }
 
 function createEmptyFrame(): SSEFrame {
