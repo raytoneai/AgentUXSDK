@@ -91,14 +91,20 @@ export type AgentUXSSEClientOptions = {
   onEvent(event: AgentUXEvent): void;
   onConnectionChange?(state: AgentUXConnectionState): void;
   onError?(error: AgentUXTransportError): void;
+  onReconnect?(request: AgentUXSSERequest): void;
 };
 
 export type AgentUXConnectionState = {
   status: "idle" | "connecting" | "open" | "stalled" | "reconnecting" | "closed" | "error";
   lastEventAt?: number;
   lastHeartbeatAt?: number;
+  lastBusinessEventAt?: number;
   lastSeq?: number;
   reconnectAttempt?: number;
+  gap?: {
+    expectedSeq: number;
+    receivedSeq: number;
+  };
 };
 ```
 
@@ -118,6 +124,8 @@ Last-Event-ID: <lastSeq>
 /events?runId=run_1&afterSeq=42
 ```
 
+Browser-native `EventSource` cannot send custom headers, so browser GET clients should use query resume metadata. Non-browser fetch/stream clients can still send both `Last-Event-ID` and query metadata.
+
 服务端如果有 event log，就从 `afterSeq + 1` 继续发送。
 
 服务端如果没有 event log，则发送 `run.error` 或一个明确的 resume failure event。不要静默从中间继续。
@@ -130,7 +138,7 @@ SSE 通常有序，但客户端仍必须防御：
 - `seq === lastAppliedSeq + 1`：立即处理。
 - `seq > lastAppliedSeq + 1`：进入 pending buffer，并触发 gap 状态。
 
-MVP 可以先不支持复杂乱序重排，但必须至少去重。
+出现 gap 时，客户端用最后一个 contiguous `seq` 发起 resume。缺失事件补齐后，按 seq 顺序 drain pending buffer。
 
 ## Stall 分类
 
@@ -227,6 +235,9 @@ run_123.events.ndjson
 8. reconnect 时带上 lastSeq。
 9. invalid JSON 触发 parser error，不让 runtime 崩溃。
 10. run.finished 后关闭连接。
+11. Browser EventSource message payload 不需要 raw SSE framing。
+12. gap recovery 不允许跳过缺失 seq。
+13. transport stall 或 connection error 可以触发 bounded reconnect。
 
 ## 不要做的事
 

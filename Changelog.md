@@ -4,6 +4,33 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M20 - SSE EventSource Reconnect Recovery
+
+Added:
+
+- Added browser EventSource-compatible GET resume metadata via `createAgentUXSSEEventSourceRequest`, keeping resume state in query params instead of custom headers.
+- Added `AgentUXSSEClient.consumeEventSourceMessage` so browser EventSource `message` payloads can enter the same parser/validation/client state path without raw SSE framing.
+- Added optional client reconnect configuration and `onReconnect` callback support.
+- Added connection `gap` state for out-of-order event detection and recovery.
+
+Fixed:
+
+- Buffered out-of-order events instead of advancing `lastSeq` past a missing canonical event.
+- Reconnected from the last contiguous `seq` after a gap, then drained buffered events once the missing event arrived.
+- Scheduled automatic reconnect after transport stalls and explicit connection errors.
+- Stopped automatic reconnect after a configured maximum attempt count and surfaced a non-retryable connection error.
+
+Kept out:
+
+- Did not instantiate or depend on browser-native `EventSource` inside `@agent-ux/transport-sse`.
+- Did not change the canonical event protocol, SSE server framing, runtime, render-core, provider adapters, or examples.
+- Did not add WebSocket, NDJSON, or browser E2E coverage.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/transport-sse/tests/sse.test.ts` passes with 24 tests.
+- `npm run check` passes with 17 test files and 181 tests.
+
 ### M19 - Live Gemini Validation Fixtures
 
 Added:

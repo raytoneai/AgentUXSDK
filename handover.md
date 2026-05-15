@@ -8,8 +8,9 @@ Use this section first after clearing context.
 
 Completed:
 
-- The repo is complete through M19.
+- The repo is complete through M20.
 - Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
+- `@agent-ux/transport-sse` now supports EventSource-compatible GET resume metadata, browser `message` payload ingestion, reconnect callbacks, gap buffering/recovery, transport-stall reconnect, and bounded reconnect attempts.
 - `@agent-ux/react` proves a hooks-only React wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
 - Sanitized live Anthropic Messages fixtures now cover text streaming, tool use, bad model, malformed request, and bad auth paths; the live bad-auth shape is covered by regression tests.
 - Sanitized live Gemini GenerateContent fixtures now cover text streaming, function call, bad model, malformed request, and bad auth paths; regressions cover cumulative usage metadata, no-id function calls, Google status/reason error mapping, and invalid API key details.
@@ -24,7 +25,6 @@ Not completed:
 
 - Vue/Svelte wrapper proof for `render-core`.
 - Full markdown rendering.
-- EventSource/GET auto reconnect redesign.
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - npm package publishing.
@@ -37,7 +37,7 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Implement M20: redesign @agent-ux/transport-sse client reconnect around browser EventSource/GET semantics. Preserve the canonical event protocol, resume by seq/Last-Event-ID-compatible metadata, keep transport independent from runtime/render-core/provider adapters, and test reconnect, heartbeat, duplicate seq handling, gap recovery, and stall state transitions with fake timers or mock streams.
+Implement M21: release prep for v0.1.0. Remove or scope package private flags as needed, confirm package build outputs and exports, write user-facing README quick-start docs, set initial semver/package metadata, and run npm publish dry-run without changing protocol/runtime/provider behavior.
 ```
 
 ## Completed Milestones
@@ -60,6 +60,7 @@ Implement M20: redesign @agent-ux/transport-sse client reconnect around browser 
 - M17 added `@agent-ux/react` as a hooks-only React wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, rerender behavior, unsubscribe cleanup, visibility policy, timeline projection, and package dependency boundaries.
 - M18 added sanitized live Anthropic Messages fixtures for text streaming, tool use, bad model, malformed request, and bad auth paths, then fixed live invalid API key normalization so it reports `category = "auth"` and `code = "invalid_api_key"`.
 - M19 added sanitized live Gemini GenerateContent fixtures for text streaming, function call, bad model, malformed request, and bad auth paths, then fixed cumulative-usage terminal detection, fallback tool call ids, broad rate-limit false positives, and invalid API key classification/code.
+- M20 redesigned the SSE client reconnect path around browser EventSource/GET constraints, added headerless resume metadata, EventSource message ingestion, gap buffering/recovery from the last contiguous seq, transport-stall reconnect, and bounded reconnect attempts.
 
 Latest full verification:
 
@@ -72,7 +73,7 @@ Result:
 ```txt
 typecheck passed
 17 test files passed
-176 tests passed
+181 tests passed
 ```
 
 ## Completed Surface
@@ -80,7 +81,7 @@ typecheck passed
 Core packages:
 
 - `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures.
-- `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, writer helpers, client helper, transport/model stall detection, and user-wait-aware model stall pausing for approval/capability attach states.
+- `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, writer helpers, client helper, EventSource-compatible GET resume metadata, browser message ingestion, seq gap buffering/recovery, transport/model stall detection, transport-stall reconnect, bounded reconnect attempts, and user-wait-aware model stall pausing for approval/capability attach states.
 - `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state.
 - `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection.
 - `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization.
@@ -192,7 +193,6 @@ Vite may choose the next free port if `5180` is already in use.
 Do not treat these as implemented:
 
 - Full markdown rendering.
-- EventSource/GET auto reconnect redesign.
 - Anthropic or Gemini SDK usage. Anthropic and Gemini live fixtures are sanitized and replayed offline; automated tests do not make live network calls.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - Vue/Svelte wrapper proof for `render-core`.

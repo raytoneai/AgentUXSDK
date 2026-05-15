@@ -14,6 +14,7 @@ import {
   AgentUXSSEClient,
   AgentUXTransportError,
   createAgentUXAbortController,
+  createAgentUXSSEEventSourceRequest,
   createAgentUXSSEResumeRequest,
   createAgentUXSSEWriter,
   encodeSSEEvent,
@@ -176,6 +177,22 @@ describe("resume metadata", () => {
     });
     expect(request.lastSeq).toBe(42);
     expect(request.withCredentials).toBe(true);
+  });
+
+  it("builds browser EventSource-compatible GET resume metadata without custom headers", () => {
+    const request = createAgentUXSSEEventSourceRequest({
+      url: "/api/runs?existing=1",
+      runId: "run_sse",
+      lastSeq: 42,
+      withCredentials: true,
+    });
+
+    expect(request).toEqual({
+      url: "/api/runs?existing=1&runId=run_sse&afterSeq=42",
+      runId: "run_sse",
+      lastSeq: 42,
+      withCredentials: true,
+    });
   });
 });
 
@@ -424,6 +441,153 @@ describe("SSE client controller", () => {
       status: "reconnecting",
       reconnectAttempt: 1,
       lastSeq: 2,
+    });
+  });
+
+  it("consumes browser EventSource message events without raw SSE framing", () => {
+    const events: AgentUXEvent[] = [];
+    const client = new AgentUXSSEClient({
+      url: "https://example.test/events",
+      onEvent: (event) => events.push(event),
+    });
+
+    client.open();
+    client.consumeEventSourceMessage({
+      data: stringifyAgentUXEvent(runStarted(1)),
+      lastEventId: "1",
+    });
+
+    expect(events.map((event) => event.seq)).toEqual([1]);
+    expect(client.connection).toMatchObject({
+      status: "open",
+      lastSeq: 1,
+    });
+  });
+
+  it("buffers out-of-order events and reconnects from the last contiguous seq", () => {
+    vi.useFakeTimers();
+
+    const events: AgentUXEvent[] = [];
+    const reconnects: ReturnType<AgentUXSSEClient["reconnect"]>[] = [];
+    const client = new AgentUXSSEClient({
+      url: "https://example.test/events",
+      runId: "run_sse",
+      lastSeq: 1,
+      heartbeatTimeoutMs: 1000,
+      modelStallTimeoutMs: 1000,
+      reconnect: {
+        enabled: true,
+        minDelayMs: 10,
+        maxDelayMs: 10,
+      },
+      onEvent: (event) => events.push(event),
+      onReconnect: (request) => reconnects.push(request),
+    });
+
+    client.open();
+    client.consume(encodeSSEEvent(runFinished(3)));
+
+    expect(events).toEqual([]);
+    expect(client.connection).toMatchObject({
+      status: "open",
+      lastSeq: 1,
+      gap: {
+        expectedSeq: 2,
+        receivedSeq: 3,
+      },
+    });
+
+    vi.advanceTimersByTime(10);
+    expect(reconnects[0]).toMatchObject({
+      url: "https://example.test/events?runId=run_sse&afterSeq=1",
+      lastSeq: 1,
+    });
+
+    client.consume(encodeSSEEvent(textDelta(2)));
+
+    expect(events.map((event) => event.seq)).toEqual([2, 3]);
+    expect(client.connection).toMatchObject({
+      status: "closed",
+      lastSeq: 3,
+      gap: undefined,
+    });
+  });
+
+  it("automatically schedules reconnect after a transport stall using the latest seq", () => {
+    vi.useFakeTimers();
+
+    const reconnects: ReturnType<AgentUXSSEClient["reconnect"]>[] = [];
+    const client = new AgentUXSSEClient({
+      url: "https://example.test/events",
+      runId: "run_sse",
+      heartbeatTimeoutMs: 100,
+      modelStallTimeoutMs: 1000,
+      reconnect: {
+        enabled: true,
+        minDelayMs: 20,
+        maxDelayMs: 20,
+      },
+      onEvent: () => undefined,
+      onReconnect: (request) => reconnects.push(request),
+    });
+
+    client.open();
+    client.consume(encodeSSEEvent(runStarted(1)));
+    vi.advanceTimersByTime(101);
+
+    expect(client.connection).toMatchObject({
+      status: "stalled",
+      stall: { kind: "transport" },
+      lastSeq: 1,
+    });
+
+    vi.advanceTimersByTime(20);
+
+    expect(reconnects).toHaveLength(1);
+    expect(reconnects[0]).toMatchObject({
+      url: "https://example.test/events?runId=run_sse&afterSeq=1",
+      lastSeq: 1,
+    });
+    expect(client.connection).toMatchObject({
+      status: "reconnecting",
+      reconnectAttempt: 1,
+      stall: undefined,
+    });
+  });
+
+  it("stops automatic reconnect after the configured maximum attempts", () => {
+    vi.useFakeTimers();
+
+    const errors: AgentUXTransportError[] = [];
+    const reconnects: ReturnType<AgentUXSSEClient["reconnect"]>[] = [];
+    const client = new AgentUXSSEClient({
+      url: "https://example.test/events",
+      heartbeatTimeoutMs: 1000,
+      modelStallTimeoutMs: 1000,
+      reconnect: {
+        enabled: true,
+        minDelayMs: 10,
+        maxDelayMs: 10,
+        maxAttempts: 1,
+      },
+      onEvent: () => undefined,
+      onError: (error) => errors.push(error),
+      onReconnect: (request) => reconnects.push(request),
+    });
+
+    client.open();
+    client.handleConnectionError(new AgentUXTransportError("connection", "Network closed."));
+    vi.advanceTimersByTime(10);
+    client.handleConnectionError(new AgentUXTransportError("connection", "Network closed again."));
+
+    expect(reconnects).toHaveLength(1);
+    expect(client.connection).toMatchObject({
+      status: "error",
+      reconnectAttempt: 1,
+    });
+    expect(errors.at(-1)).toMatchObject({
+      code: "connection",
+      retryable: false,
     });
   });
 });

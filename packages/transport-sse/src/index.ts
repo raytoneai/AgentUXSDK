@@ -256,6 +256,13 @@ export type AgentUXSSERequest = {
   withCredentials: boolean;
 };
 
+export type AgentUXSSEEventSourceRequest = {
+  url: string;
+  runId?: string;
+  lastSeq?: number;
+  withCredentials: boolean;
+};
+
 export function createAgentUXSSEResumeRequest(
   options: AgentUXSSERequestOptions,
 ): AgentUXSSERequest {
@@ -269,6 +276,17 @@ export function createAgentUXSSEResumeRequest(
     runId: options.runId,
     lastSeq: options.lastSeq,
     headers,
+    withCredentials: options.withCredentials ?? false,
+  };
+}
+
+export function createAgentUXSSEEventSourceRequest(
+  options: AgentUXSSERequestOptions,
+): AgentUXSSEEventSourceRequest {
+  return {
+    url: appendResumeQuery(options.url, options.runId, options.lastSeq),
+    runId: options.runId,
+    lastSeq: options.lastSeq,
     withCredentials: options.withCredentials ?? false,
   };
 }
@@ -291,19 +309,37 @@ export type AgentUXConnectionState = {
   lastBusinessEventAt?: number;
   lastSeq?: number;
   reconnectAttempt?: number;
+  gap?: {
+    expectedSeq: number;
+    receivedSeq: number;
+  };
   stall?: {
     kind: AgentUXStallKind;
     at: number;
   };
 };
 
+export type AgentUXSSEReconnectOptions = {
+  enabled?: boolean;
+  minDelayMs?: number;
+  maxDelayMs?: number;
+  maxAttempts?: number;
+};
+
+export type AgentUXSSEEventSourceMessage = {
+  data: string;
+  lastEventId?: string;
+};
+
 export type AgentUXSSEClientOptions = AgentUXSSERequestOptions & {
   heartbeatTimeoutMs?: number;
   modelStallTimeoutMs?: number;
+  reconnect?: AgentUXSSEReconnectOptions;
   now?: () => number;
   onEvent(event: AgentUXEvent): void;
   onConnectionChange?(state: AgentUXConnectionState): void;
   onError?(error: AgentUXTransportError): void;
+  onReconnect?(request: AgentUXSSERequest): void;
 };
 
 export class AgentUXSSEClient {
@@ -316,6 +352,8 @@ export class AgentUXSSEClient {
   private readonly now: () => number;
   private heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
   private modelTimer: ReturnType<typeof setTimeout> | undefined;
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly pendingEvents = new Map<number, AgentUXEvent>();
   private closed = false;
   private reconnectAttempt = 0;
 
@@ -332,6 +370,7 @@ export class AgentUXSSEClient {
 
   open(): AgentUXSSERequest {
     this.closed = false;
+    this.clearReconnectTimer();
     this.updateConnection({ status: "connecting", stall: undefined });
     this.updateConnection({ status: "open", stall: undefined });
     this.resetTransportTimer();
@@ -344,19 +383,7 @@ export class AgentUXSSEClient {
       return;
     }
 
-    const wasTransportStalled =
-      this.connection.status === "stalled" && this.connection.stall?.kind === "transport";
-    this.updateConnection(
-      {
-        lastEventAt: this.now(),
-        ...(wasTransportStalled ? { status: "open" as const, stall: undefined } : {}),
-      },
-      { notify: wasTransportStalled },
-    );
-    if (wasTransportStalled) {
-      this.resetModelTimer();
-    }
-    this.resetTransportTimer();
+    this.noteIncomingData();
 
     for (const record of this.decoder.decode(chunk)) {
       this.handleRecord(record);
@@ -366,8 +393,33 @@ export class AgentUXSSEClient {
     }
   }
 
+  consumeEventSourceMessage(message: AgentUXSSEEventSourceMessage): void {
+    if (this.closed) {
+      return;
+    }
+
+    this.noteIncomingData();
+
+    try {
+      this.handleRecord({
+        kind: "event",
+        id: message.lastEventId,
+        event: parseAgentUXEvent(message.data),
+      });
+    } catch (error) {
+      this.handleRecord({
+        kind: "error",
+        id: message.lastEventId,
+        eventName: "message",
+        data: message.data,
+        error: toTransportParseError(error, message.data),
+      });
+    }
+  }
+
   reconnect(): AgentUXSSERequest {
     this.closed = false;
+    this.clearReconnectTimer();
     this.reconnectAttempt += 1;
     this.updateConnection({
       status: "reconnecting",
@@ -419,15 +471,73 @@ export class AgentUXSSEClient {
       return;
     }
 
+    if (lastSeq !== undefined && event.seq > lastSeq + 1) {
+      this.bufferGapEvent(event, lastSeq + 1);
+      return;
+    }
+
+    this.acceptEvent(event);
+    this.drainPendingEvents();
+  }
+
+  private bufferGapEvent(event: AgentUXEvent, expectedSeq: number): void {
+    if (!this.pendingEvents.has(event.seq)) {
+      this.pendingEvents.set(event.seq, event);
+    }
+
+    this.updateConnection({
+      gap: {
+        expectedSeq,
+        receivedSeq: event.seq,
+      },
+    });
+    this.scheduleReconnect();
+  }
+
+  private drainPendingEvents(): void {
+    while (!this.closed && this.connection.lastSeq !== undefined) {
+      const nextSeq = this.connection.lastSeq + 1;
+      const nextEvent = this.pendingEvents.get(nextSeq);
+      if (nextEvent === undefined) {
+        break;
+      }
+
+      this.pendingEvents.delete(nextSeq);
+      this.acceptEvent(nextEvent);
+    }
+
+    this.refreshGap();
+  }
+
+  private refreshGap(): void {
+    if (this.pendingEvents.size === 0 || this.connection.lastSeq === undefined) {
+      this.updateConnection({ gap: undefined });
+      return;
+    }
+
+    const expectedSeq = this.connection.lastSeq + 1;
+    const receivedSeq = Math.min(...this.pendingEvents.keys());
+    this.updateConnection({
+      gap: {
+        expectedSeq,
+        receivedSeq,
+      },
+    });
+  }
+
+  private acceptEvent(event: AgentUXEvent): void {
     const now = this.now();
     const isHeartbeat = event.type === "heartbeat";
-    const wasStalled = this.connection.status === "stalled";
+    const shouldMarkOpen =
+      this.connection.status === "connecting" ||
+      this.connection.status === "reconnecting" ||
+      this.connection.status === "stalled";
 
     this.updateConnection({
       lastSeq: event.seq,
       lastHeartbeatAt: isHeartbeat ? now : this.connection.lastHeartbeatAt,
       lastBusinessEventAt: isHeartbeat ? this.connection.lastBusinessEventAt : now,
-      ...(wasStalled ? { status: "open" as const, stall: undefined } : {}),
+      ...(shouldMarkOpen ? { status: "open" as const, stall: undefined } : {}),
     });
 
     if (!isHeartbeat) {
@@ -444,6 +554,22 @@ export class AgentUXSSEClient {
     if (event.type === "run.finished") {
       this.close();
     }
+  }
+
+  private noteIncomingData(): void {
+    const wasTransportStalled =
+      this.connection.status === "stalled" && this.connection.stall?.kind === "transport";
+    this.updateConnection(
+      {
+        lastEventAt: this.now(),
+        ...(wasTransportStalled ? { status: "open" as const, stall: undefined } : {}),
+      },
+      { notify: wasTransportStalled },
+    );
+    if (wasTransportStalled) {
+      this.resetModelTimer();
+    }
+    this.resetTransportTimer();
   }
 
   private resetTransportTimer(): void {
@@ -489,6 +615,72 @@ export class AgentUXSSEClient {
       },
     });
     this.emitError(error);
+
+    if (kind === "transport") {
+      this.scheduleReconnect();
+    }
+  }
+
+  handleConnectionError(error: AgentUXTransportError): void {
+    if (this.closed) {
+      return;
+    }
+
+    this.clearTimers();
+    this.emitError(error);
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    const reconnect = this.options.reconnect;
+    if (this.closed || reconnect?.enabled !== true) {
+      return;
+    }
+
+    if (this.hasExhaustedReconnectAttempts()) {
+      this.failReconnect();
+      return;
+    }
+
+    if (this.reconnectTimer !== undefined) {
+      return;
+    }
+
+    const delayMs = reconnectDelayMs(reconnect, this.reconnectAttempt);
+    this.reconnectTimer = resetTimer(undefined, delayMs, () => {
+      this.reconnectTimer = undefined;
+      if (this.closed) {
+        return;
+      }
+
+      if (this.hasExhaustedReconnectAttempts()) {
+        this.failReconnect();
+        return;
+      }
+
+      const request = this.reconnect();
+      this.options.onReconnect?.(request);
+    });
+  }
+
+  private hasExhaustedReconnectAttempts(): boolean {
+    const maxAttempts = this.options.reconnect?.maxAttempts;
+    return maxAttempts !== undefined && this.reconnectAttempt >= maxAttempts;
+  }
+
+  private failReconnect(): void {
+    this.clearTimers();
+    this.updateConnection({
+      status: "error",
+      stall: undefined,
+    });
+    this.emitError(
+      new AgentUXTransportError(
+        "connection",
+        "SSE reconnect attempts exhausted.",
+        { retryable: false },
+      ),
+    );
   }
 
   private emitError(error: AgentUXTransportError): void {
@@ -502,12 +694,20 @@ export class AgentUXSSEClient {
     }
 
     this.clearModelTimer();
+    this.clearReconnectTimer();
   }
 
   private clearModelTimer(): void {
     if (this.modelTimer !== undefined) {
       clearTimeout(this.modelTimer);
       this.modelTimer = undefined;
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
     }
   }
 
@@ -625,6 +825,13 @@ function resetTimer(
   return nextTimer;
 }
 
+function reconnectDelayMs(options: AgentUXSSEReconnectOptions, attempt: number): number {
+  const minDelayMs = options.minDelayMs ?? 1_000;
+  const maxDelayMs = options.maxDelayMs ?? minDelayMs;
+  const nextDelayMs = minDelayMs * 2 ** attempt;
+  return Math.min(nextDelayMs, maxDelayMs);
+}
+
 function hasConnectionPatchChanges(
   current: AgentUXConnectionState,
   patch: Partial<AgentUXConnectionState>,
@@ -632,6 +839,13 @@ function hasConnectionPatchChanges(
   for (const key of Object.keys(patch) as Array<keyof AgentUXConnectionState>) {
     if (key === "stall") {
       if (!sameStall(current.stall, patch.stall)) {
+        return true;
+      }
+      continue;
+    }
+
+    if (key === "gap") {
+      if (!sameGap(current.gap, patch.gap)) {
         return true;
       }
       continue;
@@ -658,4 +872,19 @@ function sameStall(
   }
 
   return left.kind === right.kind && Object.is(left.at, right.at);
+}
+
+function sameGap(
+  left: AgentUXConnectionState["gap"],
+  right: AgentUXConnectionState["gap"],
+): boolean {
+  if (left === right) {
+    return true;
+  }
+
+  if (left === undefined || right === undefined) {
+    return false;
+  }
+
+  return left.expectedSeq === right.expectedSeq && left.receivedSeq === right.receivedSeq;
 }
