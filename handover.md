@@ -4,7 +4,7 @@ This handover is intentionally short. Version history and milestone details live
 
 ## Current State
 
-The repo is complete through M15.
+The repo is complete through M16.
 
 - M0-M6 established the core SDK packages, protocol, SSE transport, runtime, render-core, adapter core, and mock/recorded OpenAI adapter coverage.
 - M7 added `examples/openrouter-webui` as the first real end-to-end OpenRouter test bench.
@@ -19,6 +19,7 @@ The repo is complete through M15.
 - M14 added browser-level E2E coverage for the OpenRouter WebUI capability tray attach flow.
 - Post-M14 Chrome visual QA covered 20 OpenRouter WebUI paths and fixed user-wait stall handling, tool approval pending cleanup, local Stop status, and expanded event-log overflow.
 - M15 added a fixture-only Anthropic Messages stream adapter, proving `@agent-ux/adapters-core` can normalize a second provider shape without an Anthropic API key, live network call, or Anthropic SDK dependency. The Anthropic and OpenAI adapters also normalize proxy-style error wrappers that omit a top-level event `type`.
+- M16 added a fixture-only Gemini GenerateContent stream adapter for raw response chunks without a synthetic top-level event envelope, covering text streaming, full `functionCall.args` normalization, provider error normalization, usage metadata, stable seq generation, and unknown/private field filtering without a Gemini SDK dependency or UI example changes.
 
 Latest full verification:
 
@@ -30,8 +31,8 @@ Result:
 
 ```txt
 typecheck passed
-14 test files passed
-159 tests passed
+15 test files passed
+164 tests passed
 ```
 
 ## Implemented Surface
@@ -45,6 +46,7 @@ Core packages:
 - `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization.
 - `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, including OpenAI-compatible proxy error wrapper normalization.
 - `@agent-ux/adapters-anthropic`: fixture-only Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, usage metadata, and raw/private reasoning-like field filtering.
+- `@agent-ux/adapters-gemini`: fixture-only GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, usage metadata, stable seq generation, and unknown/private provider field filtering.
 
 Example:
 
@@ -150,8 +152,8 @@ Do not treat these as implemented yet:
 
 - Full markdown rendering.
 - EventSource/GET auto reconnect redesign.
-- Live Anthropic API integration or Anthropic SDK usage. The Anthropic package is fixture-only.
-- Proven provider neutrality beyond OpenAI/OpenRouter-shaped streams.
+- Live Anthropic or Gemini API integration, and Anthropic or Gemini SDK usage. Those adapter packages are fixture-only.
+- Proven provider neutrality beyond OpenAI/OpenRouter, Anthropic Messages, and Gemini GenerateContent-shaped streams.
 - React/Vue/Svelte wrapper proof for `render-core`.
 - npm package publishing.
 - Production tool approval UI.
@@ -260,17 +262,17 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## Recommended Next Step
 
-M16 should either add another fixture-only provider/framework shape or harden adapter-core around a gap exposed by real fixtures. The shortest path is a fixture-only Gemini or LangChain/LangGraph adapter because Anthropic now proves the core is not limited to OpenAI/OpenRouter-shaped streams.
+M17 should either add another fixture-only framework shape or harden adapter-core around a gap exposed by real fixtures. The shortest path is a fixture-only LangChain/LangGraph adapter because Anthropic and Gemini now prove the core is not limited to OpenAI/OpenRouter-shaped streams.
 
 Recommended scope:
 
-- Pick one non-OpenAI, non-Anthropic stream shape from `docs/04_MODEL_ADAPTERS.md`.
+- Pick one non-OpenAI, non-Anthropic, non-Gemini stream shape from `docs/04_MODEL_ADAPTERS.md`.
 - Add recorded or handwritten provider chunks under `fixtures/provider-chunks/`.
 - Normalize into canonical Agent UX events through `@agent-ux/adapters-core`.
 - Cover text streaming, tool/function argument aggregation, provider error normalization, usage metadata when available, seq monotonicity, and private reasoning filtering if encountered.
 - Compare canonical output against existing adapter-core/OpenAI expectations where semantics overlap.
 
-Keep out of M16 unless explicitly chosen:
+Keep out of M17 unless explicitly chosen:
 
 - Live provider smoke tests.
 - Kimi, LM Studio, or generic OpenAI-compatible adapter work.

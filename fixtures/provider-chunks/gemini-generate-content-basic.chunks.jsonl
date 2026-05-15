@@ -1,0 +1,5 @@
+{"candidates":[{"content":{"parts":[{"text":"Gemini "}]}}],"responseId":"gemini_resp_1","modelVersion":"gemini-2.5-flash","_privateReasoning":"private Gemini thought must not leak"}
+{"candidates":[{"content":{"parts":[{"text":"can stream text."}]}}],"responseId":"gemini_resp_1","modelVersion":"gemini-2.5-flash","debugBlob":{"secret":"private Gemini debug field must not leak"}}
+{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup_weather","args":{"city":"Singapore","unit":"celsius"}}}]}}],"responseId":"gemini_resp_1","modelVersion":"gemini-2.5-flash"}
+{"providerPrivateEvent":"future_private_event","raw":{"secret":"future Gemini raw chunk must not leak"}}
+{"candidates":[{"finishReason":"STOP"}],"responseId":"gemini_resp_1","modelVersion":"gemini-2.5-flash","usageMetadata":{"promptTokenCount":17,"candidatesTokenCount":23,"thoughtsTokenCount":5,"totalTokenCount":45}}

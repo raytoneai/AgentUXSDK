@@ -4,6 +4,28 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M16 - Fixture-Only Gemini Adapter
+
+Added:
+
+- Added `@agent-ux/adapters-gemini` as a fixture-only Gemini GenerateContent stream adapter built on `@agent-ux/adapters-core`.
+- Added recorded-style Gemini provider chunk fixtures for raw GenerateContent response chunks and provider error wrappers, without a synthetic top-level event envelope.
+- Covered text streaming, full `functionCall.args` normalization, `tool.call.awaiting_approval`, provider error normalization, Gemini-compatible proxy error wrappers, usage metadata, stable seq generation, and unknown/private provider field filtering.
+
+Kept out:
+
+- Automated tests do not require a Gemini API key.
+- Automated tests do not make live network calls.
+- Did not add the Gemini SDK or any provider runtime dependency.
+- Did not change UI examples.
+
+Verified:
+
+- Manually probed the Gemini REST API with a temporary user-provided key to confirm `gemini-2.5-flash` raw stream chunks have no top-level `type` and function calls return complete `functionCall.args`.
+- `./node_modules/.bin/vitest run packages/adapters-gemini/tests/adapters-gemini.test.ts` passes with 5 tests.
+- `npm run typecheck` passes.
+- `npm run check` passes with 15 test files and 164 tests.
+
 ### M15 - Fixture-Only Anthropic Adapter
 
 Added:
