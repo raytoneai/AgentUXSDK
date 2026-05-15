@@ -1,8 +1,29 @@
 export const DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4-flash";
 
-export type OpenRouterChatMessage = {
-  role: "system" | "user" | "assistant";
-  content: string;
+export type OpenRouterChatMessage =
+  | {
+    role: "system" | "user";
+    content: string;
+  }
+  | {
+    role: "assistant";
+    content: string | null;
+    tool_calls?: OpenRouterChatMessageToolCall[];
+  }
+  | {
+    role: "tool";
+    content: string;
+    tool_call_id: string;
+    name?: string;
+  };
+
+export type OpenRouterChatMessageToolCall = {
+  id: string;
+  type: "function";
+  function: {
+    name: string;
+    arguments: string;
+  };
 };
 
 export type OpenRouterChatCompletionTool = {

@@ -1,10 +1,15 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { normalizeAgentUXAdapterChunks } from "@agent-ux/adapters-core";
 import {
   agentUXClientEventBuilders,
+  type AgentUXEvent,
   validateAgentUXEvent,
 } from "@agent-ux/protocol";
 import { createAgentUXViewModel } from "@agent-ux/render-core";
@@ -14,6 +19,7 @@ import {
   encodeSSEHeartbeat,
   parseSSEStream,
 } from "@agent-ux/transport-sse";
+import { createServer as createViteServer, type ViteDevServer } from "vite";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -45,6 +51,19 @@ const toolFixturePath = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "fixtures/openrouter-tool-call.sse",
 );
+const toolContinuationFixturePath = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixtures/openrouter-tool-continuation.sse",
+);
+const exampleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const finalToolContinuationAnswer = "Agent UX tool events are normalized before the UI updates.";
+const browserE2EExecutable = findChromiumExecutable();
+const browserE2EUnavailableReason = typeof WebSocket === "undefined"
+  ? "Node global WebSocket is unavailable."
+  : browserE2EExecutable === undefined
+    ? "No Chromium-compatible browser executable was found."
+    : undefined;
+const browserE2EIt = browserE2EUnavailableReason ? it.skip : it;
 
 async function collect<T>(input: AsyncIterable<T> | Iterable<T>): Promise<T[]> {
   const values: T[] = [];
@@ -249,7 +268,7 @@ describe("openrouter-webui example", () => {
     }
   });
 
-  it("executes demo tools only after an upstream approval client event", async () => {
+  it("continues with OpenRouter after an approved demo tool result", async () => {
     const originalApiKey = process.env.OPENROUTER_API_KEY;
     const originalFetch = globalThis.fetch;
     const runRequest = new FakeRequest({
@@ -258,10 +277,16 @@ describe("openrouter-webui example", () => {
       demoTool: true,
     });
     const runResponse = new FakeResponse();
+    const requestBodies: Array<Record<string, unknown>> = [];
 
     process.env.OPENROUTER_API_KEY = "test-key";
-    globalThis.fetch = (async () =>
-      new Response(readFileSync(toolFixturePath, "utf8"), { status: 200 })) as typeof fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      const fixture = requestBodies.length === 1
+        ? toolFixturePath
+        : toolContinuationFixturePath;
+      return new Response(readFileSync(fixture, "utf8"), { status: 200 });
+    }) as typeof fetch;
 
     try {
       await handleApiRequest(
@@ -317,14 +342,59 @@ describe("openrouter-webui example", () => {
         "tool.call.running",
         "tool.call.result",
         "tool.call.finished",
+        "text.started",
+        "text.delta",
+        "text.delta",
+        "text.finished",
         "run.finished",
       ]);
-      expect(eventsAfterApproval.slice(5).map((event) => event.payload.metadata)).toEqual([
-        { correlationId: "corr_approval_1" },
-        { correlationId: "corr_approval_1" },
-        { correlationId: "corr_approval_1" },
-        { correlationId: "corr_approval_1" },
+      expect(eventsAfterApproval.map((event) => event.seq)).toEqual(
+        eventsAfterApproval.map((_event, index) => index + 1),
+      );
+      expect(eventsAfterApproval.slice(5).every(
+        (event) => event.payload.metadata?.correlationId === "corr_approval_1",
+      )).toBe(true);
+
+      expect(requestBodies).toHaveLength(2);
+      expect(requestBodies[0]).toMatchObject({
+        tools: DEMO_OPENROUTER_TOOLS,
+        tool_choice: DEMO_OPENROUTER_TOOL_CHOICE,
+      });
+      expect(requestBodies[1].tools).toBeUndefined();
+      expect(requestBodies[1].tool_choice).toBeUndefined();
+      expect(requestBodies[1].messages).toEqual([
+        { role: "user", content: "use the demo tool" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_demo_lookup",
+              type: "function",
+              function: {
+                name: "lookup_agent_ux_note",
+                arguments: "{\"query\":\"tool events\"}",
+              },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_demo_lookup",
+          name: "lookup_agent_ux_note",
+          content: JSON.stringify({
+            query: "tool events",
+            note: "Agent UX maps provider tool calls into canonical tool.call.* events before UI state updates.",
+          }),
+        },
       ]);
+
+      const runtime = createAgentUXRuntime();
+      for (const event of eventsAfterApproval) {
+        runtime.dispatch(event);
+      }
+      expect(createAgentUXViewModel(runtime.getState()).visibleMessages.at(-1)?.text)
+        .toBe("Agent UX tool events are normalized before the UI updates.");
 
       const duplicateResponse = new FakeResponse();
       await handleApiRequest(
@@ -352,6 +422,538 @@ describe("openrouter-webui example", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("preserves raw tool arguments when approved tool args do not parse", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const runRequest = new FakeRequest({
+      prompt: "use malformed tool args",
+      model: DEFAULT_OPENROUTER_MODEL,
+      demoTool: true,
+    });
+    const runResponse = new FakeResponse();
+    const requestBodies: Array<Record<string, unknown>> = [];
+    const malformedToolArgsSSE = [
+      'data: {"id":"chatcmpl_malformed_tool","model":"deepseek/deepseek-v4-flash","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_demo_lookup","type":"function","function":{"name":"lookup_agent_ux_note","arguments":""}}]},"finish_reason":null}]}',
+      'data: {"id":"chatcmpl_malformed_tool","model":"deepseek/deepseek-v4-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"query\\":"}}]},"finish_reason":"tool_calls"}]}',
+      "data: [DONE]",
+    ].join("\n\n");
+
+    process.env.OPENROUTER_API_KEY = "test-key";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return new Response(
+        requestBodies.length === 1
+          ? malformedToolArgsSSE
+          : readFileSync(toolContinuationFixturePath, "utf8"),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    try {
+      await handleApiRequest(
+        runRequest as unknown as Parameters<typeof handleApiRequest>[0],
+        runResponse as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => runResponse.chunks.join("").includes("tool.call.awaiting_approval"));
+
+      const approvalEvent = agentUXClientEventBuilders.toolCallApprovalSubmitted({
+        id: "client_evt_approval_malformed_args",
+        clientId: "client_browser_approval",
+        clientSeq: 3,
+        ts: 1760000100003,
+        target: { kind: "tool", id: "call_demo_lookup" },
+        correlationId: "corr_approval_malformed_args",
+      }, {
+        approved: true,
+      });
+
+      await handleApiRequest(
+        new FakeRequest(approvalEvent, "/api/client-events") as unknown as Parameters<
+          typeof handleApiRequest
+        >[0],
+        new FakeResponse() as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => runResponse.writableEnded);
+
+      expect(requestBodies).toHaveLength(2);
+      expect(requestBodies[1].messages).toEqual([
+        { role: "user", content: "use malformed tool args" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_demo_lookup",
+              type: "function",
+              function: {
+                name: "lookup_agent_ux_note",
+                arguments: "{\"query\":",
+              },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_demo_lookup",
+          name: "lookup_agent_ux_note",
+          content: JSON.stringify({
+            query: "Agent UX",
+            note: "Agent UX maps provider tool calls into canonical tool.call.* events before UI state updates.",
+          }),
+        },
+      ]);
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("emits a correlated run error when OpenRouter tool continuation fails", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const runRequest = new FakeRequest({
+      prompt: "use the demo tool",
+      model: DEFAULT_OPENROUTER_MODEL,
+      demoTool: true,
+    });
+    const runResponse = new FakeResponse();
+    const requestBodies: Array<Record<string, unknown>> = [];
+
+    process.env.OPENROUTER_API_KEY = "test-key";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      if (requestBodies.length === 1) {
+        return new Response(readFileSync(toolFixturePath, "utf8"), { status: 200 });
+      }
+      throw new Error("continuation boom");
+    }) as typeof fetch;
+
+    try {
+      await handleApiRequest(
+        runRequest as unknown as Parameters<typeof handleApiRequest>[0],
+        runResponse as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => runResponse.chunks.join("").includes("tool.call.awaiting_approval"));
+
+      const approvalEvent = agentUXClientEventBuilders.toolCallApprovalSubmitted({
+        id: "client_evt_approval_continuation_error",
+        clientId: "client_browser_approval",
+        clientSeq: 4,
+        ts: 1760000100004,
+        target: { kind: "tool", id: "call_demo_lookup" },
+        correlationId: "corr_approval_continuation_error",
+      }, {
+        approved: true,
+      });
+      const approvalResponse = new FakeResponse();
+
+      await handleApiRequest(
+        new FakeRequest(approvalEvent, "/api/client-events") as unknown as Parameters<
+          typeof handleApiRequest
+        >[0],
+        approvalResponse as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => runResponse.writableEnded);
+
+      expect(approvalResponse.statusCode).toBe(202);
+      expect(requestBodies).toHaveLength(2);
+      const events = eventsFromSSE(runResponse.chunks.join(""));
+      expect(events.map((event) => event.type)).toEqual([
+        "run.started",
+        "tool.call.started",
+        "tool.call.args.delta",
+        "tool.call.args.delta",
+        "tool.call.awaiting_approval",
+        "tool.call.running",
+        "tool.call.result",
+        "tool.call.finished",
+        "run.error",
+      ]);
+      expect(events.at(-1)?.payload).toMatchObject({
+        code: "OPENROUTER_CONTINUATION_ERROR",
+        category: "unknown",
+        retryable: false,
+        userMessage: "The OpenRouter continuation request failed.",
+        developerMessage: "continuation boom",
+        metadata: { correlationId: "corr_approval_continuation_error" },
+      });
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  browserE2EIt("drives browser demo tool approval and renders the OpenRouter continuation answer", async () => {
+    if (!browserE2EExecutable) {
+      throw new Error(browserE2EUnavailableReason ?? "Browser E2E test was not enabled.");
+    }
+
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const requestBodies: Array<Record<string, unknown>> = [];
+    let server: (ViteDevServer & { url: string }) | undefined;
+    let browser: ChromiumE2ESession | undefined;
+
+    process.env.OPENROUTER_API_KEY = "test-key";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+
+      if (url === "https://openrouter.ai/api/v1/chat/completions") {
+        requestBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Response(readFileSync(
+          requestBodies.length === 1 ? toolFixturePath : toolContinuationFixturePath,
+          "utf8",
+        ), { status: 200 });
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      server = await startOpenRouterExampleServer();
+      browser = await ChromiumE2ESession.launch(browserE2EExecutable);
+      await browser.open(server.url);
+
+      await browser.evaluate(`
+        (() => {
+          const prompt = document.querySelector("#prompt-input");
+          const demoTool = document.querySelector("#demo-tool-input");
+          if (!(prompt instanceof HTMLTextAreaElement) || !(demoTool instanceof HTMLInputElement)) {
+            throw new Error("OpenRouter WebUI form controls were not found.");
+          }
+          prompt.value = "use the demo tool";
+          demoTool.checked = true;
+          document.querySelector("#run-form").requestSubmit();
+        })()
+      `);
+
+      await browser.waitForExpression(`
+        Array.from(document.querySelectorAll("#tool-state button"))
+          .some((button) => button.textContent === "Approve")
+      `);
+      await browser.evaluate(`
+        (() => {
+          const approve = Array.from(document.querySelectorAll("#tool-state button"))
+            .find((button) => button.textContent === "Approve");
+          if (!(approve instanceof HTMLButtonElement)) {
+            throw new Error("Approve button was not found.");
+          }
+          approve.click();
+        })()
+      `);
+
+      const finalState = await browser.waitForExpression<{
+        runStatus: string | null;
+        timelineText: string | null;
+        toolText: string | null;
+        errorText: string | null;
+      }>(`
+        (() => {
+          const state = {
+            runStatus: document.querySelector("#run-status")?.textContent,
+            timelineText: document.querySelector("#timeline")?.textContent,
+            toolText: document.querySelector("#tool-state")?.textContent,
+            errorText: document.querySelector("#error-area")?.textContent,
+          };
+          return state.timelineText?.includes(${JSON.stringify(finalToolContinuationAnswer)})
+            ? state
+            : false;
+        })()
+      `);
+
+      expect(finalState.runStatus).toBe("finished");
+      expect(finalState.timelineText).toContain(finalToolContinuationAnswer);
+      expect(finalState.toolText).toContain("lookup_agent_ux_note: success");
+      expect(finalState.errorText).toBe("");
+      expect(requestBodies).toHaveLength(2);
+      expect(requestBodies[0]).toMatchObject({
+        tools: DEMO_OPENROUTER_TOOLS,
+        tool_choice: DEMO_OPENROUTER_TOOL_CHOICE,
+      });
+      expect(requestBodies[1].messages).toEqual([
+        { role: "user", content: "use the demo tool" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_demo_lookup",
+              type: "function",
+              function: {
+                name: "lookup_agent_ux_note",
+                arguments: "{\"query\":\"tool events\"}",
+              },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_demo_lookup",
+          name: "lookup_agent_ux_note",
+          content: JSON.stringify({
+            query: "tool events",
+            note: "Agent UX maps provider tool calls into canonical tool.call.* events before UI state updates.",
+          }),
+        },
+      ]);
+    } finally {
+      await browser?.close();
+      await server?.close();
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  }, 30_000);
+
+  browserE2EIt("drives browser capability attach and renders the final tray state", async () => {
+    if (!browserE2EExecutable) {
+      throw new Error(browserE2EUnavailableReason ?? "Browser E2E test was not enabled.");
+    }
+
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const openRouterRequests: Array<Record<string, unknown>> = [];
+    let server: (ViteDevServer & { url: string }) | undefined;
+    let browser: ChromiumE2ESession | undefined;
+
+    process.env.OPENROUTER_API_KEY = "test-key";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+
+      if (url === "https://openrouter.ai/api/v1/chat/completions") {
+        openRouterRequests.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        throw new Error("Capability browser E2E must stay local-only.");
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      server = await startOpenRouterExampleServer();
+      browser = await ChromiumE2ESession.launch(browserE2EExecutable);
+      await browser.open(server.url);
+
+      await browser.evaluate(`
+        (() => {
+          window.__agentUxCapabilityClientEvents = [];
+          const originalFetch = window.fetch.bind(window);
+          window.fetch = async (input, init) => {
+            const response = await originalFetch(input, init);
+            const rawUrl = typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.href
+                : input.url;
+            const url = new URL(rawUrl, window.location.href);
+
+            if (url.pathname === "/api/client-events") {
+              const requestBody = typeof init?.body === "string"
+                ? JSON.parse(init.body)
+                : null;
+              const responseBody = await response.clone().json().catch(async () =>
+                response.clone().text()
+              );
+              window.__agentUxCapabilityClientEvents.push({
+                request: requestBody,
+                response: {
+                  status: response.status,
+                  ok: response.ok,
+                  body: responseBody,
+                },
+              });
+            }
+
+            return response;
+          };
+        })()
+      `);
+
+      await browser.evaluate(`
+        (() => {
+          const prompt = document.querySelector("#prompt-input");
+          const demoTool = document.querySelector("#demo-tool-input");
+          const demoArtifact = document.querySelector("#demo-artifact-input");
+          const demoCapability = document.querySelector("#demo-capability-input");
+          if (
+            !(prompt instanceof HTMLTextAreaElement) ||
+            !(demoTool instanceof HTMLInputElement) ||
+            !(demoArtifact instanceof HTMLInputElement) ||
+            !(demoCapability instanceof HTMLInputElement)
+          ) {
+            throw new Error("OpenRouter WebUI capability form controls were not found.");
+          }
+          prompt.value = "show capabilities";
+          demoTool.checked = false;
+          demoArtifact.checked = false;
+          demoCapability.checked = true;
+          document.querySelector("#run-form").requestSubmit();
+        })()
+      `);
+
+      await browser.waitForExpression(`
+        (() => {
+          const cards = Array.from(document.querySelectorAll("#capability-state .capability-card"));
+          const github = cards.find((card) => card.textContent?.includes("GitHub: suggested"));
+          const filesystem = cards.find((card) => card.textContent?.includes("Filesystem: attached"));
+          return Boolean(
+            filesystem &&
+            github &&
+            Array.from(github.querySelectorAll("button"))
+              .some((button) => button.textContent === "Attach")
+          );
+        })()
+      `);
+
+      await browser.evaluate(`
+        (() => {
+          const github = Array.from(document.querySelectorAll("#capability-state .capability-card"))
+            .find((card) => card.textContent?.includes("GitHub: suggested"));
+          const attach = github
+            ? Array.from(github.querySelectorAll("button"))
+              .find((button) => button.textContent === "Attach")
+            : undefined;
+          if (!(attach instanceof HTMLButtonElement)) {
+            throw new Error("GitHub capability Attach button was not found.");
+          }
+          attach.click();
+        })()
+      `);
+
+      const finalState = await browser.waitForExpression<{
+        runStatus: string | null;
+        cards: Array<{ status: string | null; text: string | null }>;
+        errorText: string | null;
+        eventLog: string;
+        clientEvents: Array<{
+          request: Record<string, unknown> | null;
+          response: {
+            status: number;
+            ok: boolean;
+            body: unknown;
+          };
+        }>;
+      }>(`
+        (() => {
+          const cards = Array.from(document.querySelectorAll("#capability-state .capability-card"))
+            .map((card) => ({
+              status: card.getAttribute("data-status"),
+              text: card.textContent,
+            }));
+          const state = {
+            runStatus: document.querySelector("#run-status")?.textContent,
+            cards,
+            errorText: document.querySelector("#error-area")?.textContent,
+            eventLog: document.querySelector("#event-log")?.textContent ?? "",
+            clientEvents: window.__agentUxCapabilityClientEvents ?? [],
+          };
+          const githubAttached = cards.some((card) =>
+            card.status === "attached" && card.text?.includes("GitHub: attached")
+          );
+          const filesystemDetached = cards.some((card) =>
+            card.status === "detached" &&
+            card.text?.includes("Filesystem: detached") &&
+            card.text?.includes("Filesystem capability disconnected after the demo attach.")
+          );
+          const attachAccepted = state.clientEvents.some((entry) =>
+            entry.request?.type === "capability.attach.requested" &&
+            entry.response.status === 202 &&
+            entry.response.ok === true &&
+            entry.response.body?.accepted === true
+          );
+
+          return state.runStatus === "finished" &&
+            githubAttached &&
+            filesystemDetached &&
+            attachAccepted
+            ? state
+            : false;
+        })()
+      `, 10_000);
+
+      const attachExchange = finalState.clientEvents.find((entry) =>
+        entry.request?.type === "capability.attach.requested"
+      );
+      const correlationId = attachExchange?.request?.correlationId;
+
+      expect(openRouterRequests).toHaveLength(0);
+      expect(finalState.runStatus).toBe("finished");
+      expect(finalState.cards).toEqual([
+        expect.objectContaining({
+          status: "detached",
+          text: expect.stringContaining("Filesystem: detached"),
+        }),
+        expect.objectContaining({
+          status: "attached",
+          text: expect.stringContaining("GitHub: attached"),
+        }),
+      ]);
+      expect(finalState.errorText).toBe("");
+      expect(attachExchange).toMatchObject({
+        request: {
+          type: "capability.attach.requested",
+          target: { kind: "capability", id: "cap_mcp_github" },
+        },
+        response: {
+          status: 202,
+          ok: true,
+          body: {
+            accepted: true,
+            duplicate: false,
+            runId: expect.any(String),
+            lastSeq: 6,
+          },
+        },
+      });
+      expect(typeof correlationId).toBe("string");
+      expect((correlationId as string).length).toBeGreaterThan(0);
+      expect((attachExchange?.response.body as { correlationId?: unknown }).correlationId)
+        .toBe(correlationId);
+
+      const loggedEvents = eventsFromBrowserEventLog(finalState.eventLog);
+      expect(loggedEvents.map((event) => event.type)).toEqual([
+        "run.started",
+        "capability.attached",
+        "capability.suggested",
+        "capability.attached",
+        "capability.detached",
+        "run.finished",
+      ]);
+      expect(loggedEvents.slice(3).map((event) => event.payload.metadata)).toEqual([
+        { correlationId },
+        { correlationId },
+        { correlationId },
+      ]);
+    } finally {
+      await browser?.close();
+      await server?.close();
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  }, 30_000);
 
   it("streams the demo P0 UI artifact without calling OpenRouter", async () => {
     const originalApiKey = process.env.OPENROUTER_API_KEY;
@@ -820,6 +1422,16 @@ function eventsFromSSE(input: string) {
     .flatMap((record) => record.kind === "event" ? [record.event] : []);
 }
 
+function eventsFromBrowserEventLog(input: string): AgentUXEvent[] {
+  if (input.trim().length === 0) {
+    return [];
+  }
+
+  return input.split(/\n\n(?=\{)/)
+    .filter((chunk) => chunk.trim().length > 0)
+    .map((chunk) => JSON.parse(chunk) as AgentUXEvent);
+}
+
 function eventTypesFromSSE(input: string): string[] {
   return eventsFromSSE(input).map((event) => event.type);
 }
@@ -832,6 +1444,293 @@ async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void>
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+}
+
+async function startOpenRouterExampleServer(): Promise<ViteDevServer & { url: string }> {
+  const server = await createViteServer({
+    configFile: resolve(exampleRoot, "vite.config.ts"),
+    logLevel: "silent",
+    server: {
+      host: "127.0.0.1",
+      port: 0,
+      strictPort: false,
+    },
+  });
+  await server.listen();
+
+  const url = server.resolvedUrls?.local[0];
+  if (!url) {
+    await server.close();
+    throw new Error("Vite did not expose a local URL for the OpenRouter WebUI example.");
+  }
+
+  return Object.assign(server, { url });
+}
+
+class ChromiumE2ESession {
+  private constructor(
+    private readonly process: ChildProcess,
+    private readonly userDataDir: string,
+    private readonly ws: WebSocket,
+  ) {
+    this.ws.addEventListener("message", (event) => {
+      this.handleMessage(event.data);
+    });
+  }
+
+  private nextCommandId = 1;
+  private readonly pending = new Map<number, {
+    resolve: (value: CDPCommandResult) => void;
+    reject: (error: Error) => void;
+  }>();
+
+  static async launch(executable: string): Promise<ChromiumE2ESession> {
+    const port = await getFreePort();
+    const userDataDir = await mkdtemp(join(tmpdir(), "agent-ux-openrouter-e2e-"));
+    const process = spawn(executable, [
+      "--headless=new",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${userDataDir}`,
+      "--disable-background-networking",
+      "--disable-default-apps",
+      "--disable-extensions",
+      "--disable-gpu",
+      "--disable-sync",
+      "--no-default-browser-check",
+      "--no-first-run",
+      "about:blank",
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+
+    process.stderr?.setEncoding("utf8");
+    process.stdout?.resume();
+    process.stderr?.resume();
+
+    try {
+      await waitForAsync(async () => {
+        const response = await fetch(`http://127.0.0.1:${port}/json/version`).catch(() => undefined);
+        return response?.ok === true;
+      }, 10_000, "Timed out waiting for Chromium remote debugging.");
+
+      const target = await fetch(`http://127.0.0.1:${port}/json/new`, {
+        method: "PUT",
+      }).then((response) => response.json()) as { webSocketDebuggerUrl?: string };
+
+      if (!target.webSocketDebuggerUrl) {
+        throw new Error("Chromium did not create a debuggable page target.");
+      }
+
+      const ws = await openWebSocket(target.webSocketDebuggerUrl);
+      const session = new ChromiumE2ESession(process, userDataDir, ws);
+      await session.command("Page.enable");
+      await session.command("Runtime.enable");
+      return session;
+    } catch (error) {
+      process.kill("SIGTERM");
+      await rm(userDataDir, { force: true, recursive: true });
+      throw error;
+    }
+  }
+
+  async open(url: string): Promise<void> {
+    await this.command("Page.navigate", { url });
+    await this.waitForExpression(`
+      document.readyState === "complete" && Boolean(document.querySelector("#run-form"))
+    `, 10_000);
+  }
+
+  async evaluate<T = unknown>(expression: string): Promise<T> {
+    const response = await this.command("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+    });
+    if (response.exceptionDetails) {
+      throw new Error(`Browser evaluation failed: ${formatExceptionDetails(response.exceptionDetails)}`);
+    }
+    return response.result?.value as T;
+  }
+
+  async waitForExpression<T = true>(
+    expression: string,
+    timeoutMs = 5_000,
+  ): Promise<T> {
+    let lastError: unknown;
+    const started = Date.now();
+
+    while (Date.now() - started <= timeoutMs) {
+      try {
+        const value = await this.evaluate<T | false>(expression);
+        if (value) {
+          return value;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    if (lastError) {
+      throw lastError;
+    }
+    throw new Error("Timed out waiting for browser expression.");
+  }
+
+  async close(): Promise<void> {
+    this.ws.close();
+    for (const { reject } of this.pending.values()) {
+      reject(new Error("Browser session closed."));
+    }
+    this.pending.clear();
+
+    if (!this.process.killed) {
+      this.process.kill("SIGTERM");
+    }
+    await waitForProcessExit(this.process);
+    await rm(this.userDataDir, { force: true, recursive: true });
+  }
+
+  private command(method: string, params?: Record<string, unknown>): Promise<CDPCommandResult> {
+    const id = this.nextCommandId++;
+    const payload = JSON.stringify({ id, method, params });
+
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(payload);
+    });
+  }
+
+  private handleMessage(data: unknown): void {
+    const message = JSON.parse(typeof data === "string" ? data : String(data)) as CDPMessage;
+    if (message.id === undefined) {
+      return;
+    }
+
+    const pending = this.pending.get(message.id);
+    if (!pending) {
+      return;
+    }
+    this.pending.delete(message.id);
+
+    if (message.error) {
+      pending.reject(new Error(`${message.error.code}: ${message.error.message}`));
+      return;
+    }
+
+    pending.resolve(message.result ?? {});
+  }
+}
+
+type CDPMessage = {
+  id?: number;
+  result?: CDPCommandResult;
+  error?: {
+    code: number;
+    message: string;
+  };
+};
+
+type CDPCommandResult = {
+  result?: {
+    value?: unknown;
+    description?: string;
+  };
+  exceptionDetails?: {
+    text?: string;
+    exception?: {
+      description?: string;
+      value?: unknown;
+    };
+  };
+  [key: string]: unknown;
+};
+
+function findChromiumExecutable(): string | undefined {
+  const candidates = [
+    process.env.AGENT_UX_E2E_BROWSER,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  ];
+
+  const executable = candidates.find((candidate): candidate is string =>
+    typeof candidate === "string" && candidate.length > 0 && existsSync(candidate)
+  );
+  return executable;
+}
+
+async function getFreePort(): Promise<number> {
+  const server = createNetServer();
+  await new Promise<void>((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolvePromise);
+  });
+
+  const address = server.address() as AddressInfo | null;
+  if (!address) {
+    server.close();
+    throw new Error("Could not allocate a local debugging port.");
+  }
+
+  const port = address.port;
+  await new Promise<void>((resolvePromise, reject) => {
+    server.close((error) => error ? reject(error) : resolvePromise());
+  });
+  return port;
+}
+
+async function openWebSocket(url: string): Promise<WebSocket> {
+  const ws = new WebSocket(url);
+  await new Promise<void>((resolvePromise, reject) => {
+    ws.addEventListener("open", () => resolvePromise(), { once: true });
+    ws.addEventListener("error", () => reject(new Error("Failed to connect to Chromium.")), {
+      once: true,
+    });
+  });
+  return ws;
+}
+
+async function waitForAsync(
+  predicate: () => Promise<boolean>,
+  timeoutMs: number,
+  timeoutMessage: string,
+): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started <= timeoutMs) {
+    if (await predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(timeoutMessage);
+}
+
+async function waitForProcessExit(process: ChildProcess): Promise<void> {
+  if (process.exitCode !== null || process.signalCode !== null) {
+    return;
+  }
+
+  await Promise.race([
+    new Promise<void>((resolvePromise) => process.once("exit", () => resolvePromise())),
+    new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 1_000)),
+  ]);
+}
+
+function formatExceptionDetails(details: NonNullable<CDPCommandResult["exceptionDetails"]>): string {
+  if (details.exception?.description) {
+    return details.exception.description;
+  }
+  if (details.exception?.value) {
+    return String(details.exception.value);
+  }
+  return details.text ?? "Unknown browser exception.";
 }
 
 class FakeRequest implements AsyncIterable<Buffer> {

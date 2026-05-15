@@ -26,7 +26,7 @@ Open the URL printed by Vite. The default model is `deepseek/deepseek-v4-flash`.
 
 `OPENROUTER_API_KEY` is read only by the local server middleware. Browser code never calls OpenRouter directly and never receives the key.
 
-Enable `Demo tool` in the UI to send a forced OpenRouter function tool call. The local adapter maps the provider `tool_calls` stream into canonical `tool.call.*` events and stops at `tool.call.awaiting_approval`. The Tools panel can then send `tool.call.approval.submitted` to the local `/api/client-events` endpoint; the server executes the built-in demo lookup tool, publishes correlated `tool.call.running/result/finished` events, and then finishes the run. If a model rejects `tool_choice`, switch to an OpenRouter model with tool-call support.
+Enable `Demo tool` in the UI to send a forced OpenRouter function tool call. The local adapter maps the provider `tool_calls` stream into canonical `tool.call.*` events and stops at `tool.call.awaiting_approval`. The Tools panel can then send `tool.call.approval.submitted` to the local `/api/client-events` endpoint; the server executes the built-in demo lookup tool, publishes correlated `tool.call.running/result/finished` events, sends the result back to OpenRouter, and streams the final assistant answer before finishing the run. If a model rejects `tool_choice`, switch to an OpenRouter model with tool-call support.
 
 Enable `Demo UI artifact` to stream a local P0 `artifact.kind = "ui"` form artifact without calling OpenRouter. The main timeline renders the form through runtime and render-core, and submitting it posts an `artifact.action.submitted` client event to `/api/client-events`.
 
@@ -41,5 +41,7 @@ Verification:
 ```sh
 npm test
 ```
+
+The test suite includes a browser-level demo tool continuation regression. It launches a Chromium-compatible browser from common local paths; set `AGENT_UX_E2E_BROWSER` to the browser executable if Chrome or Chromium is installed elsewhere. The browser regression is skipped when no Chromium-compatible executable or Node global `WebSocket` is available.
 
 From the repo root, `npm run check` also includes the example smoke tests.

@@ -4,6 +4,80 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### Post-M14 - Chrome Visual QA Fixes
+
+Fixed:
+
+- Paused SSE model-stall detection while the latest business event is explicitly waiting for user action via `tool.call.awaiting_approval` or `capability.suggested`.
+- Cleared stale transport errors when new business events arrive after a user-wait state.
+- Released pending tool approval UI state after successful `/api/client-events` submission.
+- Displayed local `Stop` aborts as `cancelled` instead of leaving the WebUI run status visually stuck on `running`.
+- Constrained the OpenRouter WebUI side panel and canonical event log so expanded JSON does not create horizontal page overflow.
+
+Verified:
+
+- Chrome visual QA covered 20 OpenRouter WebUI paths, including capability attach waits, tool approval waits, approval continuation, Stop/Resume, and expanded canonical event logs.
+- `npm run check` passes with 13 test files and 153 tests.
+
+### M14 - Browser E2E Coverage for Capability Tray Attach
+
+Added:
+
+- Added an example-local browser E2E regression in `examples/openrouter-webui` that starts the Vite demo, checks `Demo capability`, submits a run, waits for the suggested GitHub capability, clicks `Attach`, and asserts the rendered tray finishes with GitHub attached and Filesystem detached.
+- Kept the capability browser flow local-only: the demo capability path does not call OpenRouter, and the regression fails if the server attempts an OpenRouter Chat Completions request.
+- Asserted the browser `/api/client-events` exchange accepts `capability.attach.requested` and that the emitted `capability.attached`, `capability.detached`, and `run.finished` events carry the request `metadata.correlationId`.
+
+Kept out:
+
+- Did not change capability runtime APIs.
+- Did not add real MCP or GitHub integration.
+- Did not extract reusable capability attach transport or browser test utilities.
+- Did not redesign the capability tray UI.
+
+Verified:
+
+- `npm test -- examples/openrouter-webui/tests/openrouter-webui.test.ts` passes with 22 tests.
+- `npm run check` passes with 13 test files and 150 tests.
+
+### M13 - Browser E2E Coverage for OpenRouter Tool Continuation
+
+Added:
+
+- Added an example-local browser E2E regression in `examples/openrouter-webui` that starts the Vite demo, drives the UI through `Demo tool` run submission, clicks the rendered `Approve` button, and asserts the final assistant answer renders after the second OpenRouter continuation fixture.
+- Kept the browser test fixture-backed: the first OpenRouter request returns the recorded tool-call stream, the continuation request returns the recorded final assistant stream, and no real provider call is made.
+- Skips the browser regression when a Chromium-compatible executable or Node global `WebSocket` is unavailable, with `AGENT_UX_E2E_BROWSER` available for non-standard browser paths.
+
+Verified:
+
+- `npm test -- examples/openrouter-webui/tests/openrouter-webui.test.ts` passes with 21 tests.
+- `npm run check` passes with 13 test files and 149 tests.
+
+### M12 - Tool Result Continuation in OpenRouter WebUI
+
+Added:
+
+- Added example-local tool-result continuation in `examples/openrouter-webui`: after `tool.call.approval.submitted`, the server executes the local demo tool, emits correlated `tool.call.running/result/finished`, sends the tool result back to OpenRouter, and streams the final assistant text before `run.finished`.
+- Extended the example OpenRouter request type to support assistant `tool_calls` messages and `role = "tool"` result messages.
+- Added a recorded continuation fixture for the second OpenRouter Chat Completions response.
+- Added regression coverage for event order, contiguous `seq`, approval `correlationId` propagation, continuation request shape, duplicate approval dedupe, and final rendered assistant text.
+
+Fixed:
+
+- Preserved raw tool argument text in the continuation request even when streamed tool args do not parse into `argsPreview`.
+- Added a defensive continuation error path that emits a correlated `run.error` before closing the stream if unexpected example-local continuation code throws.
+
+Kept out:
+
+- Did not extract reusable tool registry, tool runtime, or provider continuation APIs.
+- Did not implement production multi-tool-call aggregation; the OpenRouter WebUI demo documents its single-tool continuation limitation.
+- Did not change capability protocol, runtime, or render-core behavior.
+
+Verified:
+
+- `npm test` in `examples/openrouter-webui` passes with 19 tests.
+- `npm run typecheck` in `examples/openrouter-webui` passes.
+- `npm run check` passes with 13 test files and 147 tests.
+
 ### M11 - Capability Runtime, Render Tray, and WebUI Demo
 
 Added:

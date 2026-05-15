@@ -4,7 +4,7 @@ This handover is intentionally short. Version history and milestone details live
 
 ## Current State
 
-The repo is complete through M11.
+The repo is complete through M14.
 
 - M0-M6 established the core SDK packages, protocol, SSE transport, runtime, render-core, adapter core, and mock/recorded OpenAI adapter coverage.
 - M7 added `examples/openrouter-webui` as the first real end-to-end OpenRouter test bench.
@@ -14,6 +14,10 @@ The repo is complete through M11.
 - M9 added a P0 UI artifact rendering proof in `examples/openrouter-webui`.
 - M10 added P1 `capability.*` protocol code per `docs/11_CAPABILITY_PROTOCOL.md` §P1 Decisions.
 - M11 added runtime capability state, render-core capability tray projection, and an OpenRouter WebUI capability demo.
+- M12 added example-local OpenRouter tool-result continuation after approved demo tool execution.
+- M13 added browser-level E2E coverage for the OpenRouter WebUI demo tool continuation flow.
+- M14 added browser-level E2E coverage for the OpenRouter WebUI capability tray attach flow.
+- Post-M14 Chrome visual QA covered 20 OpenRouter WebUI paths and fixed user-wait stall handling, tool approval pending cleanup, local Stop status, and expanded event-log overflow.
 
 Latest full verification:
 
@@ -26,7 +30,7 @@ Result:
 ```txt
 typecheck passed
 13 test files passed
-145 tests passed
+153 tests passed
 ```
 
 ## Implemented Surface
@@ -34,7 +38,7 @@ typecheck passed
 Core packages:
 
 - `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures.
-- `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, writer helpers, client helper.
+- `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, writer helpers, client helper, transport/model stall detection, and user-wait-aware model stall pausing for approval/capability attach states.
 - `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state.
 - `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection.
 - `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization.
@@ -46,6 +50,12 @@ Example:
 - Browser calls only local `/api/runs`.
 - Server reads `OPENROUTER_API_KEY`; the key is ignored by Git and never sent to the browser.
 - OpenRouter Chat Completions SSE is parsed locally, normalized through adapter-core, streamed as canonical SSE, dispatched into runtime, and rendered through render-core.
+- The local demo tool approval path now sends the tool result back to OpenRouter and streams the final assistant answer.
+- The example test suite drives the demo tool UI through browser-level approval and verifies the final continuation answer renders.
+- The example test suite drives the capability tray UI through browser-level attach and verifies the final attached/detached state plus correlation metadata.
+- Waiting on `Approve`, `Deny`, or `Attach` is treated as user-waiting state, not model stall.
+- Local `Stop` is a UI abort and displays `cancelled`; it is not yet a production downstream cancel protocol.
+- Expanded canonical event logs are constrained to panel width and scroll internally.
 - A local `Demo UI artifact` path streams P0 `artifact.kind = "ui"` events without calling OpenRouter, then renders the schema through the same runtime/render-core path.
 - A local `Demo capability` path streams P1 `capability.*` events without calling OpenRouter, renders the capability tray, and posts `capability.attach.requested`.
 - Default model is `deepseek/deepseek-v4-flash`.
@@ -60,8 +70,8 @@ Normal run:
 Demo tool run:
 
 - Check `Demo tool`.
-- Expected path: OpenRouter `tool_calls` -> `tool.call.awaiting_approval` -> UI approval -> `tool.call.approval.submitted` POST -> local demo tool execution -> Tools panel.
-- The main assistant message area may remain empty because M8b does not yet perform a second model call with the tool result.
+- Expected path: OpenRouter `tool_calls` -> `tool.call.awaiting_approval` -> UI approval -> `tool.call.approval.submitted` POST -> local demo tool execution -> correlated tool events -> second OpenRouter Chat Completions request -> final assistant message.
+- The continuation path is intentionally example-local and single-tool-call only. Production multi-tool continuation needs to collect every tool result before sending the follow-up request.
 
 Tool-call events covered:
 
@@ -139,12 +149,17 @@ Do not treat these as implemented yet:
 - Full markdown rendering.
 - EventSource/GET auto reconnect redesign.
 - Second real provider adapter.
+- Proven provider neutrality beyond OpenAI/OpenRouter-shaped streams.
+- React/Vue/Svelte wrapper proof for `render-core`.
 - npm package publishing.
 - Production tool approval UI.
-- Tool-result continuation back into a second model response.
+- Reusable tool registry/runtime APIs.
+- Production multi-tool-call continuation aggregation.
 - Full A2UI-style component tree schema beyond P0 `markdown` / `card` / `form`.
 
 Do not move the OpenRouter example into a reusable package yet. It is intentionally example-local until more provider patterns exist.
+
+Browser E2E tests currently skip when no Chromium-compatible executable or Node global `WebSocket` is available. CI should make that environment explicit before treating browser coverage as mandatory signal.
 
 ## P0 Protocol Addendum
 
@@ -193,7 +208,7 @@ Keep out of P0:
 - Agent-to-agent or sub-agent events.
 - Dedicated image/audio event families.
 - Full markdown renderer work.
-- Tool-result continuation back into a second provider response.
+- Reusable tool registry/runtime APIs.
 
 ## P1 Capability Protocol Addendum
 
@@ -239,22 +254,27 @@ tool.call.awaiting_approval
 -> downstream tool.call.running/result/error/finished events carrying metadata.correlationId
 ```
 
-The example-local tool registry idea still fits, but only as an example implementation detail after the P0 protocol shape is in place. The existing boundary that tool-result continuation is not implemented remains valid.
+The example-local tool registry and tool-result continuation still fit only as example implementation details after the P0 protocol shape is in place. Do not promote them into reusable runtime APIs until another harness/provider proves the abstraction.
 
 ## Recommended Next Step
 
-M12 should pick the next product behavior now that P1 capability state is visible end-to-end.
+M15 should validate the provider-adapter abstraction with a fixture-only Anthropic adapter. This is the highest-ROI next step because adapter-core has only been pressure-tested by OpenAI/OpenRouter-shaped streams.
 
 Recommended scope:
 
-- Add a browser-level click test for the capability tray demo, or implement tool-result continuation into a second provider response.
-- Keep the example-local capability attach handler local until another harness/provider proves the abstraction.
-- Keep attach failure HTTP-only unless a new goal explicitly tackles multi-subscriber tray consistency.
+- Implement `@agent-ux/adapters-anthropic` normalization from recorded or handwritten Anthropic Messages stream chunks to canonical Agent UX events.
+- Cover text streaming, content block lifecycle, tool-use argument aggregation, `tool.call.awaiting_approval`, provider error normalization, usage metadata when available, and ignored/private reasoning-like fields if encountered.
+- Keep tests fixture-only: no Anthropic API key, no live network call, and no Anthropic SDK dependency.
+- Add Anthropic fixtures under `fixtures/provider-chunks/` and adapter tests under `packages/adapters-anthropic/tests/`.
+- Compare canonical output against existing adapter-core/OpenAI expectations where semantics overlap.
 
-Keep out of M12 unless explicitly chosen:
+Keep out of M15 unless explicitly chosen:
 
+- Live Anthropic smoke tests.
+- Kimi, LM Studio, or generic OpenAI-compatible adapter work.
+- React/Vue/Svelte wrapper work.
+- Harness extraction.
 - Markdown renderer work.
 - EventSource transport redesign.
-- Anthropic/Gemini adapter work.
 - Publishing/package build changes.
-- Tool-result continuation into a second provider response.
+- Reusable tool registry/runtime APIs.

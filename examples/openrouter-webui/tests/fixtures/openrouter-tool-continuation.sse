@@ -1,0 +1,9 @@
+data: {"id":"chatcmpl_tool_continuation","model":"deepseek/deepseek-v4-flash","choices":[{"index":0,"delta":{"role":"assistant"}}]}
+
+data: {"id":"chatcmpl_tool_continuation","model":"deepseek/deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"Agent UX tool events are normalized before "}}]}
+
+data: {"id":"chatcmpl_tool_continuation","model":"deepseek/deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"the UI updates."}}]}
+
+data: {"id":"chatcmpl_tool_continuation","model":"deepseek/deepseek-v4-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":15,"completion_tokens":9,"total_tokens":24}}
+
+data: [DONE]

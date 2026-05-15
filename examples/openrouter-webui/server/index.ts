@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   normalizeAgentUXAdapterChunks,
   type AgentUXAdapterContext,
+  type AgentUXNormalizedAdapterChunk,
 } from "@agent-ux/adapters-core";
 import {
   agentUXEventBuilders,
@@ -22,11 +23,13 @@ import {
 } from "@agent-ux/transport-sse";
 
 import {
+  type DemoOpenRouterToolResult,
   executeDemoOpenRouterTool,
   invalidRunRequestChunk,
   missingOpenRouterApiKeyChunk,
   resumeBufferMissChunk,
   streamOpenRouterAgentUXEvents,
+  toOpenRouterNormalizedAdapterChunks,
 } from "./agentux-stream";
 import {
   DEMO_OPENROUTER_TOOL_CHOICE,
@@ -74,15 +77,25 @@ type RunSession = {
   subscribers: Set<RunSubscriber>;
   pendingToolApprovals: Map<string, PendingToolApproval>;
   pendingCapabilityAttachments: Map<string, PendingCapabilityAttachment>;
+  openRouter?: OpenRouterContinuationConfig;
   terminal: boolean;
   started: boolean;
   abortController?: AbortController;
+};
+
+type OpenRouterContinuationConfig = {
+  apiKey: string;
+  model: string;
+  messages: OpenRouterChatMessage[];
+  referer?: string;
+  appTitle?: string;
 };
 
 type PendingToolApproval = {
   toolCallId: string;
   name: string;
   args?: unknown;
+  argsText?: string;
 };
 
 type PendingCapabilityAttachment = {
@@ -377,6 +390,13 @@ function startOpenRouterRun(
     return;
   }
   session.started = true;
+  session.openRouter = {
+    apiKey: options.apiKey,
+    model: options.model,
+    messages: options.messages,
+    referer: options.referer,
+    appTitle: options.appTitle,
+  };
 
   void (async () => {
     const abortController = options.apiKey.trim().length === 0 ? undefined : new AbortController();
@@ -706,6 +726,9 @@ function processToolApprovalClientEvent(
       status: "success",
       metadata: { correlationId: event.correlationId },
     }));
+    if (startOpenRouterToolContinuation(session, pending, result, event.correlationId)) {
+      return clientEventAcceptedResponse(session, event);
+    }
   } catch (error) {
     const developerMessage = error instanceof Error ? error.message : String(error);
     publishEvent(session, agentUXEventBuilders.toolCallError(nextEventMeta(session), {
@@ -726,6 +749,148 @@ function processToolApprovalClientEvent(
 
   finishRunIfNoPendingApprovals(session, event.correlationId);
   return clientEventAcceptedResponse(session, event);
+}
+
+function startOpenRouterToolContinuation(
+  session: RunSession,
+  pending: PendingToolApproval,
+  result: DemoOpenRouterToolResult,
+  correlationId: string,
+): boolean {
+  const config = session.openRouter;
+  // This demo continuation handles one approved tool call at a time. A real
+  // multi-tool path must collect every tool result because OpenRouter expects
+  // a matching tool reply for each assistant tool_call entry.
+  if (!config || config.apiKey.trim().length === 0 || session.pendingToolApprovals.size > 0) {
+    return false;
+  }
+
+  void (async () => {
+    const abortController = new AbortController();
+    session.abortController = abortController;
+    const context: AgentUXAdapterContext = {
+      runId: session.runId,
+      startingSeq: session.events.at(-1)?.seq ?? 0,
+      now: Date.now,
+    };
+
+    try {
+      const chunks = skipRunStartedChunks(toOpenRouterNormalizedAdapterChunks(
+        streamOpenRouterChatCompletions({
+          apiKey: config.apiKey,
+          model: config.model,
+          messages: buildOpenRouterToolContinuationMessages(config.messages, pending, result),
+          referer: config.referer,
+          appTitle: config.appTitle,
+          signal: abortController.signal,
+        }),
+        { model: config.model },
+      ));
+      const events = normalizeAgentUXAdapterChunks(chunks, context, {
+        synthesizeRunStarted: false,
+      });
+
+      for await (const event of events) {
+        const continuationEvent = event.type === "run.error"
+          ? asOpenRouterContinuationError(event)
+          : event;
+        publishEvent(session, withCorrelationMetadata(continuationEvent, correlationId));
+      }
+    } catch (error) {
+      if (!session.terminal) {
+        publishEvent(session, agentUXEventBuilders.runError(nextEventMeta(session), {
+          code: "OPENROUTER_CONTINUATION_ERROR",
+          category: "unknown",
+          retryable: false,
+          userMessage: "The OpenRouter continuation request failed.",
+          developerMessage: error instanceof Error ? error.message : String(error),
+          raw: error instanceof Error ? { name: error.name, message: error.message } : error,
+          metadata: { correlationId },
+        }));
+      }
+    } finally {
+      session.abortController = undefined;
+      closeSession(session);
+    }
+  })();
+
+  return true;
+}
+
+function asOpenRouterContinuationError(
+  event: Extract<AgentUXEvent, { type: "run.error" }>,
+): AgentUXEvent {
+  return {
+    ...event,
+    payload: {
+      ...event.payload,
+      code: "OPENROUTER_CONTINUATION_ERROR",
+      category: "unknown",
+      retryable: false,
+      userMessage: "The OpenRouter continuation request failed.",
+    },
+  };
+}
+
+function buildOpenRouterToolContinuationMessages(
+  messages: OpenRouterChatMessage[],
+  pending: PendingToolApproval,
+  result: DemoOpenRouterToolResult,
+): OpenRouterChatMessage[] {
+  return [
+    ...messages,
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        {
+          id: pending.toolCallId,
+          type: "function",
+          function: {
+            name: pending.name,
+            arguments: pending.argsText ?? stringifyOpenRouterToolPayload(pending.args ?? {}),
+          },
+        },
+      ],
+    },
+    {
+      role: "tool",
+      tool_call_id: pending.toolCallId,
+      name: pending.name,
+      content: stringifyOpenRouterToolPayload(result.result),
+    },
+  ];
+}
+
+async function* skipRunStartedChunks(
+  chunks: AsyncIterable<AgentUXNormalizedAdapterChunk>,
+): AsyncIterable<AgentUXNormalizedAdapterChunk> {
+  for await (const chunk of chunks) {
+    if (chunk.type !== "run.started") {
+      yield chunk;
+    }
+  }
+}
+
+function withCorrelationMetadata(event: AgentUXEvent, correlationId: string): AgentUXEvent {
+  return {
+    ...event,
+    payload: {
+      ...event.payload,
+      metadata: {
+        ...event.payload.metadata,
+        correlationId,
+      },
+    },
+  } as AgentUXEvent;
+}
+
+function stringifyOpenRouterToolPayload(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return JSON.stringify({ value: String(value) });
+  }
 }
 
 function clientEventAcceptedResponse(
@@ -803,6 +968,7 @@ function publishEvent(session: RunSession, event: AgentUXEvent): void {
       toolCallId: event.payload.toolCallId,
       name: findToolName(session, event.payload.toolCallId),
       args: event.payload.argsPreview,
+      argsText: findToolArgsText(session, event.payload.toolCallId),
     });
   }
 
@@ -824,6 +990,17 @@ function findToolName(session: RunSession, toolCallId: string): string {
   }
 
   return "tool_call";
+}
+
+function findToolArgsText(session: RunSession, toolCallId: string): string | undefined {
+  let argsText = "";
+  for (const event of session.events) {
+    if (event.type === "tool.call.args.delta" && event.payload.toolCallId === toolCallId) {
+      argsText += event.payload.delta;
+    }
+  }
+
+  return argsText.length > 0 ? argsText : undefined;
 }
 
 function findSessionWithPendingTool(toolCallId: string): RunSession | undefined {
