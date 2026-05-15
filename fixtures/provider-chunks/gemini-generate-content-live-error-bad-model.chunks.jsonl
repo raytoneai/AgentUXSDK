@@ -1,0 +1,1 @@
+{"status":404,"contentType":"text/event-stream","body":{"error":{"code":404,"message":"models/gemini-totally-fake-model-xyz is not found for API version v1beta, or is not supported for generateContent. Call ListModels to see the list of available models and their supported methods.","status":"NOT_FOUND"}}}

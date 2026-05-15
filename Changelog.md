@@ -4,6 +4,30 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M19 - Live Gemini Validation Fixtures
+
+Added:
+
+- Added sanitized live Gemini GenerateContent fixtures for text streaming, function call, bad model, malformed request, and bad auth paths.
+- Added live-fixture regression coverage for cumulative usage metadata, no-id function calls, missing-model classification, and invalid API key details.
+
+Fixed:
+
+- Delayed `run.finished` until a candidate `finishReason` appears, instead of treating every cumulative `usageMetadata` chunk as terminal.
+- Kept same-name Gemini function calls distinct when the provider omits `functionCall.id` by including candidate and part indexes in fallback tool call ids.
+- Replaced broad Gemini error substring matching with canonical Google status/reason mapping so `GenerateContent` no longer false-positives as quota/rate-limit.
+- Classified `details[].reason = "API_KEY_INVALID"` as auth and preserved `API_KEY_INVALID` as the error code.
+
+Kept out:
+
+- Did not widen the adapter input contract to consume raw HTTP response envelopes.
+- Did not retain `thoughtSignature`, add Gemini SDK usage, add live network tests, or expand the metadata surface for `serviceTier`, `promptTokensDetails`, `responseId`, or `modelVersion`.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/adapters-gemini/tests/adapters-gemini.test.ts` passes with 9 tests.
+- `npm run check` passes with 17 test files and 176 tests.
+
 ### M18 - Live Anthropic Validation Fixtures
 
 Added:

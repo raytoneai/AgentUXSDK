@@ -22,6 +22,7 @@ type GeminiError = {
   code?: string | number;
   status?: string;
   message?: string;
+  details?: unknown[];
 };
 
 type GeminiProxyError = {
@@ -176,7 +177,7 @@ function* candidateChunks(
       continue;
     }
 
-    for (const part of parts) {
+    for (const [partIndex, part] of parts.entries()) {
       if (typeof part.text === "string" && part.text.length > 0) {
         yield {
           type: "text.delta",
@@ -189,7 +190,7 @@ function* candidateChunks(
       }
 
       if (part.functionCall !== undefined) {
-        yield* functionCallChunks(part.functionCall, context);
+        yield* functionCallChunks(part.functionCall, candidateIndex, partIndex, context);
       }
     }
   }
@@ -197,13 +198,15 @@ function* candidateChunks(
 
 function* functionCallChunks(
   functionCall: GeminiFunctionCall,
+  candidateIndex: number,
+  partIndex: number,
   context: {
     toolArgsById: Map<string, string>;
     startedToolCalls: Set<string>;
     finishedToolCalls: Set<string>;
   },
 ): Iterable<AgentUXNormalizedAdapterChunk> {
-  const toolCallId = toolCallIdFromFunctionCall(functionCall);
+  const toolCallId = toolCallIdFromFunctionCall(functionCall, candidateIndex, partIndex);
   const name = functionCall.name ?? "gemini_tool";
 
   if (!context.startedToolCalls.has(toolCallId)) {
@@ -349,14 +352,18 @@ function isFunctionCallFinished(functionCall: GeminiFunctionCall): boolean {
   return functionCall.args !== undefined;
 }
 
-function toolCallIdFromFunctionCall(functionCall: GeminiFunctionCall): string {
+function toolCallIdFromFunctionCall(
+  functionCall: GeminiFunctionCall,
+  candidateIndex: number,
+  partIndex: number,
+): string {
   if (functionCall.id !== undefined) {
     return functionCall.id;
   }
   if (functionCall.name !== undefined) {
-    return `gemini_tool_${functionCall.name}`;
+    return `gemini_tool_${functionCall.name}_${candidateIndex}_${partIndex}`;
   }
-  return "gemini_tool_call";
+  return `gemini_tool_call_${candidateIndex}_${partIndex}`;
 }
 
 function messageIdFromResponse(responseId: string | undefined): string {
@@ -395,13 +402,17 @@ function finishReasonFromCandidates(candidates: GeminiCandidate[] | undefined): 
 }
 
 function isTerminalGenerateContentChunk(
-  chunk: GeminiGenerateContentResponseChunk,
+  _chunk: GeminiGenerateContentResponseChunk,
   candidateFinishReason: string | undefined,
 ): boolean {
-  return chunk.usageMetadata !== undefined || candidateFinishReason !== undefined;
+  return candidateFinishReason !== undefined;
 }
 
 function geminiErrorCode(error: GeminiError | undefined): string | undefined {
+  const reason = geminiErrorDetailsReason(error);
+  if (reason !== undefined) {
+    return reason;
+  }
   if (typeof error?.code === "string") {
     return error.code;
   }
@@ -409,6 +420,13 @@ function geminiErrorCode(error: GeminiError | undefined): string | undefined {
 }
 
 function geminiErrorCategory(error: GeminiError | undefined, raw?: unknown): RunErrorCategory {
+  const googleStatusCategory = googleErrorCategory(
+    geminiErrorDetailsReason(error) ?? error?.status,
+  );
+  if (googleStatusCategory !== undefined) {
+    return googleStatusCategory;
+  }
+
   const status = numericField(raw, "status") ?? numericErrorCode(error);
   if (status === 401 || status === 403) {
     return "auth";
@@ -421,13 +439,14 @@ function geminiErrorCategory(error: GeminiError | undefined, raw?: unknown): Run
   }
 
   const marker = `${error?.code ?? ""} ${error?.status ?? ""} ${error?.message ?? ""}`.toLowerCase();
-  if (marker.includes("resource_exhausted") || marker.includes("rate") || marker.includes("quota")) {
+  if (marker.includes("resource_exhausted") || /\brate(?:_| |-)limit\b/.test(marker) || marker.includes("quota")) {
     return "quota";
   }
   if (
     marker.includes("unauthenticated") ||
     marker.includes("permission") ||
     marker.includes("api_key") ||
+    marker.includes("api key") ||
     marker.includes("auth")
   ) {
     return "auth";
@@ -445,6 +464,36 @@ function geminiErrorCategory(error: GeminiError | undefined, raw?: unknown): Run
     return "network";
   }
   return "model";
+}
+
+function googleErrorCategory(statusOrReason: string | undefined): RunErrorCategory | undefined {
+  switch (statusOrReason) {
+    case "UNAUTHENTICATED":
+    case "PERMISSION_DENIED":
+    case "API_KEY_INVALID":
+      return "auth";
+    case "RESOURCE_EXHAUSTED":
+      return "quota";
+    case "UNAVAILABLE":
+    case "DEADLINE_EXCEEDED":
+    case "INTERNAL":
+      return "network";
+    case "NOT_FOUND":
+    case "INVALID_ARGUMENT":
+      return "model";
+    default:
+      return undefined;
+  }
+}
+
+function geminiErrorDetailsReason(error: GeminiError | undefined): string | undefined {
+  for (const detail of error?.details ?? []) {
+    if (isRecord(detail) && typeof detail.reason === "string") {
+      return detail.reason;
+    }
+  }
+
+  return undefined;
 }
 
 function numericErrorCode(error: GeminiError | undefined): number | undefined {
@@ -477,8 +526,9 @@ function geminiErrorFromValue(value: unknown): GeminiError | undefined {
     const code = stringOrNumberField(value, "code");
     const status = stringField(value, "status");
     const message = stringField(value, "message");
-    if (code !== undefined || status !== undefined || message !== undefined) {
-      return { code, status, message };
+    const details = Array.isArray(value.details) ? value.details : undefined;
+    if (code !== undefined || status !== undefined || message !== undefined || details !== undefined) {
+      return { code, status, message, details };
     }
     return undefined;
   }

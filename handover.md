@@ -8,10 +8,11 @@ Use this section first after clearing context.
 
 Completed:
 
-- The repo is complete through M18.
+- The repo is complete through M19.
 - Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
 - `@agent-ux/react` proves a hooks-only React wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
 - Sanitized live Anthropic Messages fixtures now cover text streaming, tool use, bad model, malformed request, and bad auth paths; the live bad-auth shape is covered by regression tests.
+- Sanitized live Gemini GenerateContent fixtures now cover text streaming, function call, bad model, malformed request, and bad auth paths; regressions cover cumulative usage metadata, no-id function calls, Google status/reason error mapping, and invalid API key details.
 - `examples/openrouter-webui` proves a real OpenRouter/OpenAI-compatible path plus local demo paths for tool approval, UI artifacts, and capabilities.
 - P0 upstream client events are implemented separately from downstream `AgentUXEvent`.
 - P0 UI artifact schemas are implemented for `markdown`, `card`, and `form`.
@@ -24,8 +25,8 @@ Not completed:
 - Vue/Svelte wrapper proof for `render-core`.
 - Full markdown rendering.
 - EventSource/GET auto reconnect redesign.
-- Live Gemini API validation, Anthropic/Gemini SDK usage, or automated live provider smoke tests.
-- Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and Gemini GenerateContent-shaped streams.
+- Anthropic/Gemini SDK usage or automated live provider smoke tests.
+- Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - npm package publishing.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
@@ -36,7 +37,7 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Implement M19: run live Gemini API validation, add sanitized live GenerateContent fixtures for text, tool/function call, and error paths, then fix only any adapter mismatches proven by those fixtures. Do not add the Gemini SDK, live network tests, UI example changes, or expand metadata surface unless the live response proves a correctness bug.
+Implement M20: redesign @agent-ux/transport-sse client reconnect around browser EventSource/GET semantics. Preserve the canonical event protocol, resume by seq/Last-Event-ID-compatible metadata, keep transport independent from runtime/render-core/provider adapters, and test reconnect, heartbeat, duplicate seq handling, gap recovery, and stall state transitions with fake timers or mock streams.
 ```
 
 ## Completed Milestones
@@ -58,6 +59,7 @@ Implement M19: run live Gemini API validation, add sanitized live GenerateConten
 - Post-M16 documentation updated the project guidance so LangChain/LangGraph are treated only as orchestration event-flow references unless a future task explicitly chooses LangChain runtime integration.
 - M17 added `@agent-ux/react` as a hooks-only React wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, rerender behavior, unsubscribe cleanup, visibility policy, timeline projection, and package dependency boundaries.
 - M18 added sanitized live Anthropic Messages fixtures for text streaming, tool use, bad model, malformed request, and bad auth paths, then fixed live invalid API key normalization so it reports `category = "auth"` and `code = "invalid_api_key"`.
+- M19 added sanitized live Gemini GenerateContent fixtures for text streaming, function call, bad model, malformed request, and bad auth paths, then fixed cumulative-usage terminal detection, fallback tool call ids, broad rate-limit false positives, and invalid API key classification/code.
 
 Latest full verification:
 
@@ -70,7 +72,7 @@ Result:
 ```txt
 typecheck passed
 17 test files passed
-172 tests passed
+176 tests passed
 ```
 
 ## Completed Surface
@@ -84,7 +86,7 @@ Core packages:
 - `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization.
 - `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, including OpenAI-compatible proxy error wrapper normalization.
 - `@agent-ux/adapters-anthropic`: Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, live bad-auth normalization, usage metadata, and raw/private reasoning-like field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
-- `@agent-ux/adapters-gemini`: fixture-only GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, usage metadata, stable seq generation, and unknown/private provider field filtering.
+- `@agent-ux/adapters-gemini`: GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, live Google status/reason error mapping, cumulative usage metadata, stable seq generation, and unknown/private provider field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/react`: hooks-only React wrapper proof exposing `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps React as a peer dependency.
 
 Example:
@@ -191,8 +193,8 @@ Do not treat these as implemented:
 
 - Full markdown rendering.
 - EventSource/GET auto reconnect redesign.
-- Live Gemini API validation, and Anthropic or Gemini SDK usage. Anthropic live fixtures are sanitized and replayed offline; automated tests do not make live network calls.
-- Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and Gemini GenerateContent-shaped streams.
+- Anthropic or Gemini SDK usage. Anthropic and Gemini live fixtures are sanitized and replayed offline; automated tests do not make live network calls.
+- Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - Vue/Svelte wrapper proof for `render-core`.
 - npm package publishing.
 - Production tool approval UI.
@@ -302,21 +304,20 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## Recommended Next Step
 
-M19 should complete the same live-fixture validation pass for Gemini before redesigning transport. M18 proved that real provider responses can reveal small adapter mismatches that fixture-only work missed.
+M20 should address the known EventSource/GET auto reconnect gap in `@agent-ux/transport-sse`. Provider live-fixture validation has now covered OpenRouter/OpenAI-compatible, Anthropic Messages, and Gemini GenerateContent paths.
 
 Recommended scope:
 
-- Run one live Gemini GenerateContent validation pass for text streaming, function call/tool use, and error paths.
-- Add sanitized recorded fixtures under `fixtures/provider-chunks/`.
-- Add offline regression tests only for proven mismatches.
-- Fix only adapter correctness bugs exposed by the live fixtures.
-- Keep the package fixture-only: no Gemini SDK dependency and no automated live network calls.
+- Redesign the client helper around browser-compatible EventSource/GET reconnect semantics.
+- Preserve transport-agnostic canonical events; do not move runtime reducer or render-core logic into transport.
+- Resume by seq/Last-Event-ID-compatible metadata and keep duplicate seq events safe for downstream runtime dedupe.
+- Keep server helpers able to send heartbeat events.
+- Cover reconnect, heartbeat, duplicate seq handling, gap recovery, and transport/model stall state transitions with fake timer or mock stream tests.
 
-Keep out of M19 unless explicitly chosen:
+Keep out of M20 unless explicitly chosen:
 
 - Component library work.
 - Styling/design-system work.
-- EventSource transport redesign.
 - Provider SDK integration.
 - Automated live provider smoke tests.
 - LangChain/LangGraph runtime integration or adapter work.
@@ -329,4 +330,3 @@ Keep out of M19 unless explicitly chosen:
 Future protocol audit candidate:
 
 - If protocol coverage needs another explicit review pass, run a LangChain/LangGraph-informed orchestration event audit. Use their `messages`, `tools`, `lifecycle`, `values`, `updates`, `custom`, and interrupt/resume concepts only as references for canonical Agent UX coverage. Do not implement `adapters-langchain` unless a future task explicitly chooses LangChain runtime integration.
-- The EventSource/GET reconnect redesign remains a transport candidate after provider live-fixture validation.

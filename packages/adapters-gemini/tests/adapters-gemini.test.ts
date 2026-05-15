@@ -24,6 +24,16 @@ function loadFixture(name: string): unknown[] {
     .map((line) => JSON.parse(line));
 }
 
+function loadLiveHttpBodies(name: string): unknown[] {
+  return loadFixture(name).map((chunk) => {
+    if (chunk && typeof chunk === "object" && "body" in chunk) {
+      return (chunk as { body: unknown }).body;
+    }
+
+    return chunk;
+  });
+}
+
 describe("Gemini adapter", () => {
   it("declares fixture-only provider capabilities without importing a real SDK", () => {
     const packageJson = JSON.parse(
@@ -104,7 +114,7 @@ describe("Gemini adapter", () => {
         .join(""),
     ).toBe("Gemini can stream text.");
     expect(events.find((event) => event.type === "tool.call.started")?.payload).toEqual({
-      toolCallId: "gemini_tool_lookup_weather",
+      toolCallId: "gemini_tool_lookup_weather_0_0",
       name: "lookup_weather",
       title: "lookup_weather",
       safety: "safe",
@@ -117,7 +127,7 @@ describe("Gemini adapter", () => {
     ).toBe("{\"city\":\"Singapore\",\"unit\":\"celsius\"}");
     expect(events.find((event) => event.type === "tool.call.awaiting_approval")?.payload)
       .toEqual({
-        toolCallId: "gemini_tool_lookup_weather",
+        toolCallId: "gemini_tool_lookup_weather_0_0",
         prompt: "Tool call is ready for application execution.",
         argsPreview: {
           city: "Singapore",
@@ -216,6 +226,151 @@ describe("Gemini adapter", () => {
       userMessage: "The Gemini request failed.",
       developerMessage: "raw Gemini unavailable detail",
       raw: proxyError,
+    });
+  });
+
+  it("keeps live text streaming events before run.finished despite cumulative usage metadata", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      geminiAdapter.toAgentUXEvents(
+        loadFixture("gemini-generate-content-live-text.chunks.jsonl"),
+        {
+          runId: "run_gemini_live_text",
+          now: () => 1760000090000,
+        },
+      ),
+    );
+    const runFinishedIndex = events.findIndex((event) => event.type === "run.finished");
+    const textDeltaIndexes = events
+      .map((event, index) => ({ event, index }))
+      .filter(({ event }) => event.type === "text.delta")
+      .map(({ index }) => index);
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "text.started",
+      "text.delta",
+      "text.delta",
+      "text.delta",
+      "text.finished",
+      "run.finished",
+    ]);
+    expect(runFinishedIndex).toBeGreaterThan(Math.max(...textDeltaIndexes));
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(
+      events
+        .filter((event) => event.type === "text.delta")
+        .map((event) => event.payload.delta)
+        .join(""),
+    ).toContain("This allows the main SDK to remain agnostic");
+    expect(events.at(-1)?.payload).toMatchObject({
+      usage: {
+        inputTokens: 13,
+        outputTokens: 49,
+        totalTokens: 62,
+      },
+      metadata: {
+        provider: {
+          finishReason: "STOP",
+        },
+      },
+    });
+  });
+
+  it("keeps same-name Gemini function calls distinct when provider ids are absent", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      geminiAdapter.toAgentUXEvents(
+        [
+          {
+            responseId: "gemini_parallel",
+            modelVersion: "gemini-2.5-flash",
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: {
+                        name: "lookup_weather",
+                        args: { city: "Singapore" },
+                      },
+                    },
+                    {
+                      functionCall: {
+                        name: "lookup_weather",
+                        args: { city: "Tokyo" },
+                      },
+                    },
+                  ],
+                },
+                finishReason: "STOP",
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 10,
+              candidatesTokenCount: 10,
+              totalTokenCount: 20,
+            },
+          },
+        ],
+        {
+          runId: "run_gemini_parallel_tools",
+          now: () => 1760000090000,
+        },
+      ),
+    );
+    const startedToolIds = events
+      .filter((event) => event.type === "tool.call.started")
+      .map((event) => event.payload.toolCallId);
+    const awaitingToolIds = events
+      .filter((event) => event.type === "tool.call.awaiting_approval")
+      .map((event) => event.payload.toolCallId);
+
+    expect(startedToolIds).toEqual([
+      "gemini_tool_lookup_weather_0_0",
+      "gemini_tool_lookup_weather_0_1",
+    ]);
+    expect(awaitingToolIds).toEqual(startedToolIds);
+  });
+
+  it("classifies live missing-model errors as non-retryable model failures", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      geminiAdapter.toAgentUXEvents(
+        loadLiveHttpBodies("gemini-generate-content-live-error-bad-model.chunks.jsonl"),
+        {
+          runId: "run_gemini_live_bad_model",
+          now: () => 1760000090000,
+        },
+      ),
+    );
+
+    expect(events.map((event) => event.type)).toEqual(["run.started", "run.error"]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(events[1].payload).toMatchObject({
+      code: "NOT_FOUND",
+      category: "model",
+      retryable: false,
+      userMessage: "The Gemini request failed.",
+    });
+  });
+
+  it("classifies live invalid API key errors by Google error details reason", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      geminiAdapter.toAgentUXEvents(
+        loadLiveHttpBodies("gemini-generate-content-live-error-bad-auth.chunks.jsonl"),
+        {
+          runId: "run_gemini_live_bad_auth",
+          now: () => 1760000090000,
+        },
+      ),
+    );
+
+    expect(events.map((event) => event.type)).toEqual(["run.started", "run.error"]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(events[1].payload).toMatchObject({
+      code: "API_KEY_INVALID",
+      category: "auth",
+      retryable: false,
+      userMessage: "The Gemini request failed.",
+      developerMessage: "API key not valid. Please pass a valid API key.",
     });
   });
 });
