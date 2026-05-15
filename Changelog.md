@@ -4,6 +4,27 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M17 - Headless React Wrapper Proof
+
+Added:
+
+- Added `@agent-ux/react` as a hooks-only React wrapper over the canonical runtime and render-core view model.
+- Exposed `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay` without adding components, styling, SSE transport coupling, or provider adapter coupling.
+- Added React hook tests for deterministic canonical event replay, rerender behavior, external runtime replay, unsubscribe cleanup, visibility policy reprojection, and text/tool/error timeline projection.
+- Added package-boundary tests proving `@agent-ux/react` depends only on `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core`, with React kept as a peer dependency.
+
+Kept out:
+
+- Did not add a component library or styling system.
+- Did not add SSE transport, provider adapter, live provider, markdown renderer, Vue, or Svelte integration.
+- Did not add React, DOM, Next, Vercel, Vue, or Svelte dependencies to core packages.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/react/tests/react-hooks.test.ts packages/react/tests/package-boundaries.test.ts` passes with 6 tests.
+- `npm run typecheck` passes.
+- `npm run check` passes with 17 test files and 170 tests.
+
 ### M16 - Fixture-Only Gemini Adapter
 
 Added:
