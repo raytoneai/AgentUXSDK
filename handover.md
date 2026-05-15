@@ -2,9 +2,44 @@
 
 This handover is intentionally short. Version history and milestone details live in [Changelog.md](./Changelog.md).
 
-## Current State
+## Clear-Start Status
 
-The repo is complete through M16.
+Use this section first after clearing context.
+
+Completed:
+
+- The repo is complete through M18.
+- Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
+- `@agent-ux/react` proves a hooks-only React wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
+- Sanitized live Anthropic Messages fixtures now cover text streaming, tool use, bad model, malformed request, and bad auth paths; the live bad-auth shape is covered by regression tests.
+- `examples/openrouter-webui` proves a real OpenRouter/OpenAI-compatible path plus local demo paths for tool approval, UI artifacts, and capabilities.
+- P0 upstream client events are implemented separately from downstream `AgentUXEvent`.
+- P0 UI artifact schemas are implemented for `markdown`, `card`, and `form`.
+- P1 `capability.*` protocol, runtime state, render-core tray projection, and WebUI demo are implemented.
+- Browser-level E2E coverage exists for the OpenRouter demo tool continuation flow and capability attach flow.
+- Post-M16 docs clarify that LangChain/LangGraph are orchestration and UI event-flow references, not default provider adapter targets.
+
+Not completed:
+
+- Vue/Svelte wrapper proof for `render-core`.
+- Full markdown rendering.
+- EventSource/GET auto reconnect redesign.
+- Live Gemini API validation, Anthropic/Gemini SDK usage, or automated live provider smoke tests.
+- Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and Gemini GenerateContent-shaped streams.
+- npm package publishing.
+- Production tool approval UI.
+- Reusable tool registry/runtime APIs.
+- Production multi-tool-call continuation aggregation.
+- Full A2UI-style component tree schema beyond P0 `markdown` / `card` / `form`.
+- LangChain/LangGraph runtime integration or adapter work.
+
+Recommended next `/goal`:
+
+```txt
+Implement M19: run live Gemini API validation, add sanitized live GenerateContent fixtures for text, tool/function call, and error paths, then fix only any adapter mismatches proven by those fixtures. Do not add the Gemini SDK, live network tests, UI example changes, or expand metadata surface unless the live response proves a correctness bug.
+```
+
+## Completed Milestones
 
 - M0-M6 established the core SDK packages, protocol, SSE transport, runtime, render-core, adapter core, and mock/recorded OpenAI adapter coverage.
 - M7 added `examples/openrouter-webui` as the first real end-to-end OpenRouter test bench.
@@ -20,6 +55,9 @@ The repo is complete through M16.
 - Post-M14 Chrome visual QA covered 20 OpenRouter WebUI paths and fixed user-wait stall handling, tool approval pending cleanup, local Stop status, and expanded event-log overflow.
 - M15 added a fixture-only Anthropic Messages stream adapter, proving `@agent-ux/adapters-core` can normalize a second provider shape without an Anthropic API key, live network call, or Anthropic SDK dependency. The Anthropic and OpenAI adapters also normalize proxy-style error wrappers that omit a top-level event `type`.
 - M16 added a fixture-only Gemini GenerateContent stream adapter for raw response chunks without a synthetic top-level event envelope, covering text streaming, full `functionCall.args` normalization, provider error normalization, usage metadata, stable seq generation, and unknown/private field filtering without a Gemini SDK dependency or UI example changes.
+- Post-M16 documentation updated the project guidance so LangChain/LangGraph are treated only as orchestration event-flow references unless a future task explicitly chooses LangChain runtime integration.
+- M17 added `@agent-ux/react` as a hooks-only React wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, rerender behavior, unsubscribe cleanup, visibility policy, timeline projection, and package dependency boundaries.
+- M18 added sanitized live Anthropic Messages fixtures for text streaming, tool use, bad model, malformed request, and bad auth paths, then fixed live invalid API key normalization so it reports `category = "auth"` and `code = "invalid_api_key"`.
 
 Latest full verification:
 
@@ -31,11 +69,11 @@ Result:
 
 ```txt
 typecheck passed
-15 test files passed
-164 tests passed
+17 test files passed
+172 tests passed
 ```
 
-## Implemented Surface
+## Completed Surface
 
 Core packages:
 
@@ -45,8 +83,9 @@ Core packages:
 - `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection.
 - `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization.
 - `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, including OpenAI-compatible proxy error wrapper normalization.
-- `@agent-ux/adapters-anthropic`: fixture-only Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, usage metadata, and raw/private reasoning-like field filtering.
+- `@agent-ux/adapters-anthropic`: Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, live bad-auth normalization, usage metadata, and raw/private reasoning-like field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/adapters-gemini`: fixture-only GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, usage metadata, stable seq generation, and unknown/private provider field filtering.
+- `@agent-ux/react`: hooks-only React wrapper proof exposing `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps React as a peer dependency.
 
 Example:
 
@@ -146,20 +185,21 @@ npm --prefix examples/openrouter-webui run dev -- --port 5180
 
 Vite may choose the next free port if `5180` is already in use.
 
-## Current Boundaries
+## Not Completed / Boundaries
 
-Do not treat these as implemented yet:
+Do not treat these as implemented:
 
 - Full markdown rendering.
 - EventSource/GET auto reconnect redesign.
-- Live Anthropic or Gemini API integration, and Anthropic or Gemini SDK usage. Those adapter packages are fixture-only.
-- Proven provider neutrality beyond OpenAI/OpenRouter, Anthropic Messages, and Gemini GenerateContent-shaped streams.
-- React/Vue/Svelte wrapper proof for `render-core`.
+- Live Gemini API validation, and Anthropic or Gemini SDK usage. Anthropic live fixtures are sanitized and replayed offline; automated tests do not make live network calls.
+- Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and Gemini GenerateContent-shaped streams.
+- Vue/Svelte wrapper proof for `render-core`.
 - npm package publishing.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
 - Production multi-tool-call continuation aggregation.
 - Full A2UI-style component tree schema beyond P0 `markdown` / `card` / `form`.
+- LangChain/LangGraph runtime integration. Treat LangChain/LangGraph as orchestration and UI event-flow references, not as a default provider adapter target. If a historical `packages/adapters-langchain` placeholder exists, do not treat it as a roadmap signal.
 
 Do not move the OpenRouter example into a reusable package yet. It is intentionally example-local until more provider patterns exist.
 
@@ -262,32 +302,31 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## Recommended Next Step
 
-M17 should prove the framework-neutral rendering claim with a minimal React headless wrapper. Provider shapes are now sufficiently covered by OpenAI Responses, Anthropic Messages, and Gemini GenerateContent; another OpenAI-compatible provider adapter would add little signal.
+M19 should complete the same live-fixture validation pass for Gemini before redesigning transport. M18 proved that real provider responses can reveal small adapter mismatches that fixture-only work missed.
 
 Recommended scope:
 
-- Add `@agent-ux/react` as a package for headless hooks only, not a component library.
-- Keep React isolated to that package. Core packages must not gain React, DOM, Next, Vercel, or UI framework dependencies.
-- Depend only on `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core`; do not depend on SSE transport or provider adapters.
-- Expose a minimal public API such as `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`.
-- Prove hooks consume canonical Agent UX events and render-core view models, not provider streams.
-- Cover deterministic replay, rerender behavior, unsubscribe on unmount, visibility policy, text/tool/error timeline projection, and package boundary dependency checks.
+- Run one live Gemini GenerateContent validation pass for text streaming, function call/tool use, and error paths.
+- Add sanitized recorded fixtures under `fixtures/provider-chunks/`.
+- Add offline regression tests only for proven mismatches.
+- Fix only adapter correctness bugs exposed by the live fixtures.
+- Keep the package fixture-only: no Gemini SDK dependency and no automated live network calls.
 
-Keep out of M17 unless explicitly chosen:
+Keep out of M19 unless explicitly chosen:
 
 - Component library work.
 - Styling/design-system work.
-- SSE transport integration.
-- Provider adapter integration.
-- Live provider smoke tests.
-- LangChain/LangGraph adapter work.
+- EventSource transport redesign.
+- Provider SDK integration.
+- Automated live provider smoke tests.
+- LangChain/LangGraph runtime integration or adapter work.
 - DeepSeek, Kimi, Qwen, LM Studio, or generic OpenAI-compatible adapter work.
 - Harness extraction.
 - Markdown renderer work.
-- EventSource transport redesign.
 - Publishing/package build changes.
 - Reusable tool registry/runtime APIs.
 
-Recommended M18 candidate:
+Future protocol audit candidate:
 
-- Add a fixture-only LangChain/LangGraph adapter if adapter-core still needs pressure from a framework-event stream shape (`on_chat_model_stream`, `on_tool_start`, graph node progress, `state.patch` / `state.snapshot`).
+- If protocol coverage needs another explicit review pass, run a LangChain/LangGraph-informed orchestration event audit. Use their `messages`, `tools`, `lifecycle`, `values`, `updates`, `custom`, and interrupt/resume concepts only as references for canonical Agent UX coverage. Do not implement `adapters-langchain` unless a future task explicitly chooses LangChain runtime integration.
+- The EventSource/GET reconnect redesign remains a transport candidate after provider live-fixture validation.

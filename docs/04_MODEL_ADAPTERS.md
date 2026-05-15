@@ -1,6 +1,6 @@
-# 04. Model and Agent Adapters
+# 04. Model Adapters and Orchestration References
 
-本文件描述 provider / framework adapter。Adapter 的职责是把不同来源的事件统一转换成 AgentUXEvent。
+本文件描述 provider adapter。Adapter 的职责是把不同 LLM provider 的输出统一转换成 AgentUXEvent。
 
 ## 目标
 
@@ -11,7 +11,7 @@ Adapter 解决这些问题：
 - reasoning 暴露策略不同。
 - 错误格式不同。
 - usage、finish reason、tool call id、message id 命名不同。
-- Agent framework 可能输出 progress、state、custom event。
+- OpenAI-compatible proxy 可能改变错误 envelope 或缺省 top-level event type。
 
 Adapter 输出只能是标准 AgentUXEvent。
 
@@ -188,15 +188,21 @@ MVP 策略：把 text_delta 映射到 text.delta；把 input_json_delta 映射�
 
 MVP 策略：先支持 text + function call args normalization。
 
-### LangChain / LangGraph adapter
+### LangChain / LangGraph 只作为参照
 
-关注点：
+LangChain / LangGraph 不是本 SDK 的默认 provider，也不是当前默认 adapter 目标。它们的价值是作为 agent orchestration 和 UI event flow 的对照样本，用来审计 Agent UX canonical events 是否覆盖主流 agent UI 场景。
 
-- 可能有 messages、updates、custom events、tool call chunks。
-- Agent state 可以映射成 state.patch 或 state.snapshot。
-- graph node progress 可以映射成 step events。
+可借鉴的维度：
 
-MVP 策略：优先实现 framework event 到 step/text/tool/state 的映射。
+- messages / content blocks：对照 `text.*`、`reasoning.*`、`tool.call.*` 是否足够表达。
+- tools channel：对照 `tool.call.running/progress/result/error/finished`。
+- lifecycle channel：对照 `run.*` 和 `step.*`。
+- values / updates：对照 `state.snapshot` 和 `state.patch`。
+- interrupts / human-in-the-loop：对照 upstream `AgentUXClientEvent`、approval、capability attach 和未来通用 resume 语义。
+
+不要因为 LangChain 有独立 stream channel 就新增 `langchain.*` 事件族。缺口应优先补 canonical protocol 的通用字段或事件。
+
+只有在明确要接入 LangChain/LangGraph runtime 时，才考虑单独 adapter；该 adapter 也必须是 fixture-only 起步，不引入 LangChain 运行时依赖，不改变核心协议。
 
 ## Adapter 内部 seq 生成
 

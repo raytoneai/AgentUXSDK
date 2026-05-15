@@ -155,8 +155,8 @@ Read Agent.md, docs/05_RENDERING_UX_POLICY.md, and docs/03_CLIENT_RUNTIME.md. Im
 - OpenAI adapter scaffold。
 - Anthropic adapter scaffold。
 - Gemini adapter scaffold。
-- LangChain adapter scaffold。
 - provider chunks fixture。
+- provider-neutral orchestration audit notes。
 
 MVP 不要求真实 API 调用。
 
@@ -170,7 +170,7 @@ MVP 不要求真实 API 调用。
 Codex 指令：
 
 ```txt
-Read Agent.md, docs/04_MODEL_ADAPTERS.md, docs/01_PROTOCOL_EVENTS.md, and docs/06_TESTING_FIXTURES.md. Implement adapter interfaces and mock provider adapters using fixtures. Do not call real provider APIs. Focus on normalization to AgentUXEvent, tool args aggregation, seq generation, and error normalization.
+Read Agent.md, docs/04_MODEL_ADAPTERS.md, docs/01_PROTOCOL_EVENTS.md, and docs/06_TESTING_FIXTURES.md. Implement adapter interfaces and mock provider adapters using fixtures. Do not call real provider APIs. Focus on OpenAI, Anthropic, Gemini, and OpenAI-compatible normalization to AgentUXEvent, tool args aggregation, seq generation, and error normalization. Do not add a LangChain adapter unless the task explicitly asks to integrate LangChain runtime.
 ```
 
 ## M6. Examples
@@ -233,6 +233,10 @@ Read Agent.md and the package APIs. Build a minimal example app that uses a fake
 错误：把 raw reasoning 展示出来。
 
 修正：只展示 status 和 summary。
+
+错误：看到 LangChain/LangGraph stream docs 后，把它当成下一个 provider adapter 目标。
+
+修正：LangChain/LangGraph 只用于 orchestration event audit。先检查 canonical events 是否覆盖 message、tool、state、lifecycle、interrupt 等通用 UX 语义；不要新增 `langchain.*` 协议，也不要默认实现 `adapters-langchain`。
 
 ## 最小成功路径
 

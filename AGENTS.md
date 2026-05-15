@@ -29,7 +29,7 @@
 ## 分层架构
 
 ```txt
-Agent / LLM / Agent Framework
+Agent / LLM / Agent Harness
         ↓
 Provider Adapter
         ↓
@@ -62,7 +62,8 @@ Renderer Adapter
 | 定义事件、schema、事件版本 | `docs/01_PROTOCOL_EVENTS.md` + `docs/06_TESTING_FIXTURES.md` |
 | 实现 SSE 服务端/客户端、心跳、断线恢复 | `docs/02_SSE_TRANSPORT.md` + `docs/01_PROTOCOL_EVENTS.md` + `docs/06_TESTING_FIXTURES.md` |
 | 实现 client runtime、reducer、状态机、visual smoother | `docs/03_CLIENT_RUNTIME.md` + `docs/01_PROTOCOL_EVENTS.md` + `docs/06_TESTING_FIXTURES.md` |
-| 实现 OpenAI/Anthropic/Gemini/LangChain 等 adapter | `docs/04_MODEL_ADAPTERS.md` + `docs/01_PROTOCOL_EVENTS.md` + `docs/06_TESTING_FIXTURES.md` |
+| 实现 OpenAI/Anthropic/Gemini 等 provider adapter | `docs/04_MODEL_ADAPTERS.md` + `docs/01_PROTOCOL_EVENTS.md` + `docs/06_TESTING_FIXTURES.md` |
+| 对照 LangChain/LangGraph 等 agent framework 的事件流 | `docs/12_ORCHESTRATION_EVENT_AUDIT.md` + `docs/01_PROTOCOL_EVENTS.md` |
 | 实现视觉策略、headless renderer、React/Vue wrapper | `docs/05_RENDERING_UX_POLICY.md` + `docs/03_CLIENT_RUNTIME.md` |
 | 搭项目结构、包拆分、公共 API | `docs/08_PACKAGE_STRUCTURE.md` + `docs/07_IMPLEMENTATION_PLAN.md` |
 | 写测试、fixture replay、CI 验收 | `docs/06_TESTING_FIXTURES.md` |
@@ -180,7 +181,7 @@ type AgentUXEventBase = {
 2. `@agent-ux/transport-sse`：SSE encode/decode、server helper、client helper、heartbeat、resume。
 3. `@agent-ux/runtime`：event reducer、state store、dedupe、replay、visual smoother。
 4. `@agent-ux/render-core`：render policy、derived UI state、code block segmentation。
-5. `@agent-ux/adapters-*`：模型与框架 adapter。
+5. `@agent-ux/adapters-*`：主流 LLM provider adapter，优先 OpenAI / Anthropic / Gemini 及 OpenAI-compatible provider。
 6. `examples/*`：最小 demo，不让示例污染核心包。
 
 ## 给 AI coding agent 的执行方式
@@ -192,5 +193,7 @@ type AgentUXEventBase = {
 不要删除协议字段来简化实现。
 
 遇到不确定的 provider 原始事件格式时，不要硬编码猜测；先做 adapter interface 和 mock provider event，真实 provider adapter 放到后续任务。
+
+不要把 LangChain/LangGraph 当成默认 provider 或默认 adapter 目标。它们可以作为 agent orchestration / UI event flow 的设计参照，用来审计 canonical events 是否覆盖 message、tool、state、lifecycle、interrupt 等通用 UX 场景；除非明确要求接入 LangChain runtime，否则不要实现 `adapters-langchain`。
 
 如果当前任务需要引入第三方依赖，先确认它是否会把核心包绑定到某个前端框架。核心包不允许依赖 React、Vue、Svelte、Next、Vercel runtime。
