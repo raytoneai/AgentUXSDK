@@ -137,6 +137,34 @@ describe("OpenAI adapter", () => {
     });
   });
 
+  it("normalizes OpenAI-compatible proxy error wrappers into safe run.error events", async () => {
+    const proxyError = {
+      error: {
+        message: "raw OpenAI-compatible auth detail",
+        type: "invalid_request_error",
+        code: "invalid_api_key",
+      },
+      status: 401,
+    };
+    const events = await collectAgentUXAdapterEvents(
+      openAIAdapter.toAgentUXEvents([proxyError], {
+        runId: "run_openai_proxy_error",
+        now: () => 1760000070000,
+      }),
+    );
+
+    expect(events.map((event) => event.type)).toEqual(["run.started", "run.error"]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(events[1].payload).toEqual({
+      code: "invalid_api_key",
+      category: "auth",
+      retryable: false,
+      userMessage: "The OpenAI request failed.",
+      developerMessage: "raw OpenAI-compatible auth detail",
+      raw: proxyError,
+    });
+  });
+
   it("ignores unknown chunks without crashing or emitting provider raw data", async () => {
     const events = await collectAgentUXAdapterEvents(
       openAIAdapter.toAgentUXEvents(

@@ -26,6 +26,11 @@ type OpenAIResponseError = {
   message?: string;
 };
 
+type OpenAIProxyError = {
+  error: OpenAIResponseError;
+  raw: unknown;
+};
+
 type OpenAIKnownResponseStreamChunk =
   | {
       type: "response.created";
@@ -117,6 +122,12 @@ export async function* toOpenAINormalizedAdapterChunks(
   const reasoningSummaryById = new Map<string, string>();
 
   for await (const rawChunk of normalizeAgentUXAdapterInput(input)) {
+    const proxyError = openAIProxyError(rawChunk);
+    if (proxyError) {
+      yield openAIErrorChunk(proxyError.error, proxyError.raw);
+      continue;
+    }
+
     if (!isOpenAIStreamRecord(rawChunk)) {
       yield {
         type: "adapter.unknown",
@@ -208,20 +219,27 @@ export async function* toOpenAINormalizedAdapterChunks(
       }
       case "response.failed": {
         const error = chunk.response?.error ?? chunk.error;
-        yield {
-          type: "run.error",
-          payload: normalizeAgentUXAdapterError(error, {
-            code: error?.code,
-            category: openAIErrorCategory(error),
-            retryable: isRetryableOpenAIError(error),
-            userMessage: "The OpenAI request failed.",
-            raw: error,
-          }),
-        };
+        yield openAIErrorChunk(error);
         break;
       }
     }
   }
+}
+
+function openAIErrorChunk(
+  error: OpenAIResponseError | undefined,
+  raw: unknown = error,
+): AgentUXNormalizedAdapterChunk {
+  return {
+    type: "run.error",
+    payload: normalizeAgentUXAdapterError(error, {
+      code: error?.code,
+      category: openAIErrorCategory(error, raw),
+      retryable: isRetryableOpenAIError(error, raw),
+      userMessage: "The OpenAI request failed.",
+      raw,
+    }),
+  };
 }
 
 function runStartedPayload(
@@ -343,7 +361,21 @@ function parseToolArgsString(raw: string): { ok: true; value: unknown } | { ok: 
   }
 }
 
-function openAIErrorCategory(error: OpenAIResponseError | undefined): RunErrorCategory {
+function openAIErrorCategory(
+  error: OpenAIResponseError | undefined,
+  raw?: unknown,
+): RunErrorCategory {
+  const status = errorStatus(raw);
+  if (status === 401 || status === 403) {
+    return "auth";
+  }
+  if (status === 429) {
+    return "quota";
+  }
+  if (status !== undefined && status >= 500) {
+    return "network";
+  }
+
   const marker = `${error?.code ?? ""} ${error?.type ?? ""}`.toLowerCase();
   if (marker.includes("rate") || marker.includes("quota")) {
     return "quota";
@@ -360,9 +392,62 @@ function openAIErrorCategory(error: OpenAIResponseError | undefined): RunErrorCa
   return "model";
 }
 
-function isRetryableOpenAIError(error: OpenAIResponseError | undefined): boolean {
-  const category = openAIErrorCategory(error);
+function isRetryableOpenAIError(
+  error: OpenAIResponseError | undefined,
+  raw?: unknown,
+): boolean {
+  const category = openAIErrorCategory(error, raw);
   return category === "quota" || category === "network";
+}
+
+function openAIProxyError(value: unknown): OpenAIProxyError | undefined {
+  if (!isRecord(value) || typeof value.type === "string") {
+    return undefined;
+  }
+
+  const error = openAIErrorFromValue(value.error) ?? openAIErrorFromProxyFields(value);
+  if (error === undefined) {
+    return undefined;
+  }
+
+  return {
+    error,
+    raw: value,
+  };
+}
+
+function openAIErrorFromValue(value: unknown): OpenAIResponseError | undefined {
+  if (isRecord(value)) {
+    const code = stringField(value, "code");
+    const type = stringField(value, "type");
+    const message = stringField(value, "message");
+    if (code !== undefined || type !== undefined || message !== undefined) {
+      return { code, type, message };
+    }
+    return undefined;
+  }
+
+  if (typeof value === "string" && value.length > 0) {
+    return { message: value };
+  }
+
+  return undefined;
+}
+
+function openAIErrorFromProxyFields(value: Record<string, unknown>): OpenAIResponseError | undefined {
+  const message =
+    stringField(value, "message") ??
+    (typeof value.error === "string" ? value.error : undefined);
+
+  if (message === undefined) {
+    return undefined;
+  }
+
+  return {
+    code: stringField(value, "code") ?? statusCode(value.status),
+    type: stringField(value, "error_type") ?? stringField(value, "errorType"),
+    message,
+  };
 }
 
 function messageIdFromItem(itemId: string | undefined): string {
@@ -413,4 +498,26 @@ function isKnownOpenAIStreamChunk(value: OpenAIStreamRecord): value is OpenAIKno
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function stringField(value: unknown, field: string): string | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const fieldValue = value[field];
+  return typeof fieldValue === "string" ? fieldValue : undefined;
+}
+
+function errorStatus(value: unknown): number | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const status = value.status;
+  return typeof status === "number" ? status : undefined;
+}
+
+function statusCode(value: unknown): string | undefined {
+  return typeof value === "number" ? `http_${value}` : undefined;
 }

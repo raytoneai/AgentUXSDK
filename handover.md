@@ -4,7 +4,7 @@ This handover is intentionally short. Version history and milestone details live
 
 ## Current State
 
-The repo is complete through M14.
+The repo is complete through M15.
 
 - M0-M6 established the core SDK packages, protocol, SSE transport, runtime, render-core, adapter core, and mock/recorded OpenAI adapter coverage.
 - M7 added `examples/openrouter-webui` as the first real end-to-end OpenRouter test bench.
@@ -18,6 +18,7 @@ The repo is complete through M14.
 - M13 added browser-level E2E coverage for the OpenRouter WebUI demo tool continuation flow.
 - M14 added browser-level E2E coverage for the OpenRouter WebUI capability tray attach flow.
 - Post-M14 Chrome visual QA covered 20 OpenRouter WebUI paths and fixed user-wait stall handling, tool approval pending cleanup, local Stop status, and expanded event-log overflow.
+- M15 added a fixture-only Anthropic Messages stream adapter, proving `@agent-ux/adapters-core` can normalize a second provider shape without an Anthropic API key, live network call, or Anthropic SDK dependency. The Anthropic and OpenAI adapters also normalize proxy-style error wrappers that omit a top-level event `type`.
 
 Latest full verification:
 
@@ -29,8 +30,8 @@ Result:
 
 ```txt
 typecheck passed
-13 test files passed
-153 tests passed
+14 test files passed
+159 tests passed
 ```
 
 ## Implemented Surface
@@ -42,7 +43,8 @@ Core packages:
 - `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state.
 - `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection.
 - `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization.
-- `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage only.
+- `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, including OpenAI-compatible proxy error wrapper normalization.
+- `@agent-ux/adapters-anthropic`: fixture-only Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, usage metadata, and raw/private reasoning-like field filtering.
 
 Example:
 
@@ -148,7 +150,7 @@ Do not treat these as implemented yet:
 
 - Full markdown rendering.
 - EventSource/GET auto reconnect redesign.
-- Second real provider adapter.
+- Live Anthropic API integration or Anthropic SDK usage. The Anthropic package is fixture-only.
 - Proven provider neutrality beyond OpenAI/OpenRouter-shaped streams.
 - React/Vue/Svelte wrapper proof for `render-core`.
 - npm package publishing.
@@ -258,19 +260,19 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## Recommended Next Step
 
-M15 should validate the provider-adapter abstraction with a fixture-only Anthropic adapter. This is the highest-ROI next step because adapter-core has only been pressure-tested by OpenAI/OpenRouter-shaped streams.
+M16 should either add another fixture-only provider/framework shape or harden adapter-core around a gap exposed by real fixtures. The shortest path is a fixture-only Gemini or LangChain/LangGraph adapter because Anthropic now proves the core is not limited to OpenAI/OpenRouter-shaped streams.
 
 Recommended scope:
 
-- Implement `@agent-ux/adapters-anthropic` normalization from recorded or handwritten Anthropic Messages stream chunks to canonical Agent UX events.
-- Cover text streaming, content block lifecycle, tool-use argument aggregation, `tool.call.awaiting_approval`, provider error normalization, usage metadata when available, and ignored/private reasoning-like fields if encountered.
-- Keep tests fixture-only: no Anthropic API key, no live network call, and no Anthropic SDK dependency.
-- Add Anthropic fixtures under `fixtures/provider-chunks/` and adapter tests under `packages/adapters-anthropic/tests/`.
+- Pick one non-OpenAI, non-Anthropic stream shape from `docs/04_MODEL_ADAPTERS.md`.
+- Add recorded or handwritten provider chunks under `fixtures/provider-chunks/`.
+- Normalize into canonical Agent UX events through `@agent-ux/adapters-core`.
+- Cover text streaming, tool/function argument aggregation, provider error normalization, usage metadata when available, seq monotonicity, and private reasoning filtering if encountered.
 - Compare canonical output against existing adapter-core/OpenAI expectations where semantics overlap.
 
-Keep out of M15 unless explicitly chosen:
+Keep out of M16 unless explicitly chosen:
 
-- Live Anthropic smoke tests.
+- Live provider smoke tests.
 - Kimi, LM Studio, or generic OpenAI-compatible adapter work.
 - React/Vue/Svelte wrapper work.
 - Harness extraction.

@@ -4,6 +4,28 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M15 - Fixture-Only Anthropic Adapter
+
+Added:
+
+- Added `@agent-ux/adapters-anthropic` as a fixture-only Anthropic Messages stream adapter built on `@agent-ux/adapters-core`.
+- Added recorded-style Anthropic provider chunk fixtures for a Messages stream happy path and provider error path.
+- Covered text streaming, content block start/stop lifecycle, streamed `tool_use` `input_json_delta` aggregation, `tool.call.awaiting_approval`, provider error normalization, Anthropic-compatible proxy error wrappers, usage metadata, and stable seq generation.
+- Filtered raw/private Anthropic `thinking_delta`, `signature_delta`, and thinking block fields so they are not emitted as user-visible Agent UX output.
+- Hardened `@agent-ux/adapters-openai` so OpenAI-compatible proxy error wrappers without a top-level event `type` normalize into safe `run.error` events instead of being silently ignored.
+
+Kept out:
+
+- Did not use an Anthropic API key.
+- Did not make a live network call.
+- Did not add the Anthropic SDK or any provider runtime dependency.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/adapters-anthropic/tests/adapters-anthropic.test.ts` passes with 5 tests.
+- `./node_modules/.bin/vitest run packages/adapters-openai/tests/adapters-openai.test.ts` passes with 6 tests.
+- `npm run check` passes with 14 test files and 159 tests.
+
 ### Post-M14 - Chrome Visual QA Fixes
 
 Fixed:
