@@ -24,6 +24,16 @@ function loadFixture(name: string): unknown[] {
     .map((line) => JSON.parse(line));
 }
 
+function loadLiveHttpBodies(name: string): unknown[] {
+  return loadFixture(name).map((chunk) => {
+    if (chunk && typeof chunk === "object" && "body" in chunk) {
+      return (chunk as { body: unknown }).body;
+    }
+
+    return chunk;
+  });
+}
+
 describe("Anthropic adapter", () => {
   it("declares fixture-only provider capabilities without importing a real SDK", () => {
     const packageJson = JSON.parse(
@@ -193,6 +203,43 @@ describe("Anthropic adapter", () => {
       userMessage: "The Anthropic request failed.",
       developerMessage: "model: claude-missing-model-for-sdk-test",
       raw: proxyError,
+    });
+  });
+
+  it("classifies live invalid API key errors as auth failures", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      anthropicAdapter.toAgentUXEvents(
+        loadLiveHttpBodies("anthropic-messages-live-error-bad-auth.chunks.jsonl"),
+        {
+          runId: "run_anthropic_live_bad_auth",
+          now: () => 1760000080000,
+        },
+      ),
+    );
+
+    expect(events.map((event) => event.type)).toEqual(["run.started", "run.error"]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(events[1].payload).toMatchObject({
+      category: "auth",
+      retryable: false,
+      userMessage: "The Anthropic request failed.",
+      developerMessage: "Invalid API key",
+    });
+  });
+
+  it("preserves a specific code for live invalid API key string errors", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      anthropicAdapter.toAgentUXEvents(
+        loadLiveHttpBodies("anthropic-messages-live-error-bad-auth.chunks.jsonl"),
+        {
+          runId: "run_anthropic_live_bad_auth_code",
+          now: () => 1760000080000,
+        },
+      ),
+    );
+
+    expect(events[1].payload).toMatchObject({
+      code: "invalid_api_key",
     });
   });
 

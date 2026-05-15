@@ -571,7 +571,13 @@ function anthropicErrorCategory(
   if (marker.includes("rate_limit") || marker.includes("quota")) {
     return "quota";
   }
-  if (marker.includes("authentication") || marker.includes("permission") || marker.includes("api_key")) {
+  if (
+    marker.includes("authentication") ||
+    marker.includes("permission") ||
+    marker.includes("api_key") ||
+    marker.includes("api key") ||
+    marker.includes("invalid api")
+  ) {
     return "auth";
   }
   if (marker.includes("policy") || marker.includes("content")) {
@@ -629,13 +635,22 @@ function anthropicErrorFromValue(value: unknown): AnthropicError | undefined {
     const type = stringField(value, "type");
     const message = stringField(value, "message");
     if (type !== undefined || message !== undefined) {
-      return { type, message };
+      return { type: type ?? inferredAnthropicErrorType(message), message };
     }
     return undefined;
   }
 
   if (typeof value === "string" && value.length > 0) {
-    return { message: value };
+    return { type: inferredAnthropicErrorType(value), message: value };
+  }
+
+  return undefined;
+}
+
+function inferredAnthropicErrorType(message: string | undefined): string | undefined {
+  const marker = message?.toLowerCase() ?? "";
+  if (marker.includes("api key") || marker.includes("api_key") || marker.includes("invalid api")) {
+    return "invalid_api_key";
   }
 
   return undefined;

@@ -4,6 +4,28 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M18 - Live Anthropic Validation Fixtures
+
+Added:
+
+- Added sanitized live Anthropic Messages fixtures for text streaming, tool use, bad model, malformed request, and bad auth paths.
+- Added live bad-auth regression coverage using the recorded HTTP response body shape.
+
+Fixed:
+
+- Classified Anthropic invalid API key string errors as `auth` instead of `model`.
+- Preserved a specific `invalid_api_key` error code instead of falling back to `ADAPTER_ERROR`.
+
+Kept out:
+
+- Did not widen the adapter input contract to consume raw HTTP response envelopes.
+- Did not add SDK usage, live network tests, cache token reporting, service tier metadata, `stop_details`, `caller`, or request ID metadata.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/adapters-anthropic/tests/adapters-anthropic.test.ts` passes with 7 tests.
+- `npm run check` passes with 17 test files and 172 tests.
+
 ### M17 - Headless React Wrapper Proof
 
 Added:
