@@ -32,6 +32,11 @@ Completed:
 
 Not completed:
 
+- OpenRouter Chat Completions reasoning fields (`delta.reasoning`, `delta.reasoning_details`) are dropped by the example adapter. Canonical `reasoning.*` events never fire for OpenRouter runs. Empirically verified across 8 thinking models. See M23 Plan at bottom.
+- OpenRouter usage extras: `completion_tokens_details.reasoning_tokens`, `prompt_tokens_details.cached_tokens`, `cost / cost_details`, `server_tool_use.web_search_requests` are received but not surfaced in `run.finished`.
+- OpenRouter `finish_reason=length` and `finish_reason=content_filter` are not handled defensively — the example currently emits `run.finished` as success even when output was truncated or filtered.
+- `ReasoningRequestPolicy` (request-side control over thinking budget/effort) — design settled, not implemented.
+- Adapter reasoning capability declaration (`reasoning: { emits, control }`) — design settled, not implemented.
 - Vue/Svelte wrapper proof for `render-core`.
 - Full markdown rendering.
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
@@ -50,8 +55,10 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Implement M23: scope TBD. Candidates include OpenRouter reasoning field coverage, request-side
-reasoning policy, or the Vue/Svelte wrapper proof for `render-core`.
+Implement M23: wire OpenRouter Chat Completions reasoning into canonical reasoning.* events,
+plumb missing OpenRouter fields (reasoning_tokens, cost, cached tokens, finish_reason=length
+defense), and add request-side ReasoningRequestPolicy + adapter capability declaration. Full
+plan and decisions at the bottom of this file. Vue/Svelte wrapper proof bumped to M24+.
 ```
 
 ## Completed Milestones
@@ -347,3 +354,143 @@ tool.call.awaiting_approval
 
 The example-local tool registry and tool-result continuation still fit only as example implementation details after the P0 protocol shape is in place. Do not promote them into reusable runtime APIs until another harness/provider proves the abstraction.
 
+## M23 Plan — OpenRouter Reasoning + Field Coverage
+
+Codex consult session: `019e301c-b146-7b53-8369-b08ad119a0a6` (saved at `.context/codex-session-id`; resume with `/codex` if more questions come up).
+
+### What was investigated
+
+Probed 8 reasoning-capable OpenRouter models with a real API key (key gitignored under `**/.env`). Every model emits `delta.reasoning` (raw text) and/or `delta.reasoning_details[].type` in `{reasoning.text, reasoning.summary, reasoning.encrypted}`. Delta keyset is uniform across all 8: `{role, content, reasoning, reasoning_details}`. SDK currently consumes only `delta.content` and `delta.tool_calls` in `examples/openrouter-webui/server/agentux-stream.ts:87-142`.
+
+Broader field probe across 8 scenarios (reasoning / refusal / web-search / tool / image-in / image-out / logprobs) found these uncovered fields:
+
+```txt
+delta.reasoning, delta.reasoning_details              — every thinking model
+delta.annotations[type=url_citation]                  — :online web-search models
+delta.images                                          — image-output models
+delta.refusal, delta.audio                            — schema exists, not probed
+choice.finish_reason="length" / "content_filter"      — schema exists; SDK emits run.finished as success
+choice.native_finish_reason, choice.logprobs          — debugging surface
+chunk.provider / system_fingerprint / service_tier    — provider identity
+usage.completion_tokens_details.reasoning_tokens      — protocol field exists, not plumbed
+usage.prompt_tokens_details.cached_tokens             — no protocol field yet
+usage.cost / cost_details                             — OpenRouter unique
+usage.server_tool_use.web_search_requests             — OpenRouter unique
+```
+
+### Design decisions (settled)
+
+Pick **merged proposal**: vendor-specific request policy with adapter capability declaration, plus display-safety defaults.
+
+**Request layer (in `adapters-core`, NOT in `@agent-ux/protocol`)**:
+
+```ts
+type ReasoningRequestPolicy =
+  | { mode: "off" }
+  | { mode: "effort";
+      effort: "minimal" | "low" | "medium" | "high" | { provider: string; value: string } }
+  | { mode: "budget";
+      budget: { maxReasoningTokens: number; reserveOutputTokens?: number } }
+  | { mode: "auto" };
+
+type ReasoningAdapterOptions = {
+  reasoning?: ReasoningRequestPolicy;
+  excludeReasoning?: boolean;  // orthogonal, not per-variant
+};
+```
+
+**Adapter capability (in `adapters-core`)**:
+
+```ts
+type ReasoningCapability = {
+  emits: "none" | "status" | "summary" | "raw" | "encrypted";
+  control: "none" | "effort" | "budget" | "effort-and-budget";
+};
+```
+
+`emits !== "none"` implies "this is a reasoning model" (DeepSeek = `{ emits: "raw", control: "none" }`).
+
+**Display layer (extend existing render-core policy)**:
+
+```ts
+type ReasoningDisplayPolicy = "hidden" | "status" | "summary" | "debug";
+```
+
+Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display === "debug"`.
+
+**Protocol changes (all additive, NOT breaking)**:
+
+- `ReasoningSummaryPayload.kind?: "summary" | "raw" | "encrypted"` (decides whether render-core surfaces text or only status).
+- `AgentUXUsage` adds: `cachedInputTokens?, cost?, currency?, webSearchRequests?`. Provider identity (`provider`, `system_fingerprint`, `service_tier`, `native_finish_reason`) goes under `run.finished.payload.metadata.provider`, NOT into usage.
+
+**Error handling**:
+
+- `MODEL_OUTPUT_TRUNCATED` = new `RunErrorPayload.code`, reuse existing `category: "model"`. Do NOT add a new `RunErrorCategory`. Emit only when `finish_reason === "length"` AND output is empty/near-empty. Partial-but-useful length finishes get `run.finished` with `metadata.truncated: true` instead.
+- `MODEL_OUTPUT_FILTERED` = new code on `finish_reason === "content_filter"`, `category: "policy"`. (P2.)
+
+**Lifecycle**: `reasoning.status` on start of any reasoning span; `reasoning.summary` only for `kind=summary` (provider-public summary) by default; `reasoning.finished` only if reasoning started. Encrypted-only models still get start→finished bracketing.
+
+**Policy/capability mismatch**: throw before request. Silent downgrade is a debugging trap.
+
+### Prioritized implementation
+
+**P0 — single PR, all additive, ~370 LOC + ~150 LOC tests:**
+
+| File | LOC | Change |
+|---|---|---|
+| `packages/protocol/src/events.ts` + `validate.ts` + tests | ~60 | Add `ReasoningSummaryPayload.kind?`; extend `AgentUXUsage` (`cachedInputTokens, cost, currency, webSearchRequests`). Verify old reasoning events still validate. |
+| `examples/openrouter-webui/server/openrouter.ts` | ~40 | Type the missing fields (reasoning, reasoning_details, annotations, images, refusal, audio, logprobs, native_finish_reason, provider, system_fingerprint, service_tier, usage details, cost, cost_details, server_tool_use). |
+| `examples/openrouter-webui/server/agentux-stream.ts` | ~120 | Consume `delta.reasoning` + `delta.reasoning_details`. Emit `reasoning.status` on start, `reasoning.summary` only for provider-summary details (not raw), `reasoning.finished` on terminal if started. Plumb `reasoning_tokens`, cached tokens, cost, provider metadata. `run.error MODEL_OUTPUT_TRUNCATED` only on `length` + empty output. |
+| `examples/openrouter-webui/tests/openrouter-webui.test.ts` | ~150 | Fixtures: raw-only, summary, encrypted-only, length-finish, usage-details, interleaved-reasoning-and-text. Assert raw text never serializes into default user state. Assert `reasoningTokens` plumbed. Assert lifecycle bracketing. |
+
+**P1 — second PR after P0 lands:**
+
+| File | LOC | Change |
+|---|---|---|
+| `packages/adapters-core/src/index.ts` | ~80 | `ReasoningRequestPolicy` types + `ReasoningCapability` shape. Capability + unsupported-policy validation. Keep OUT of `@agent-ux/protocol`. |
+| `examples/openrouter-webui/server/openrouter.ts` | ~80 | Request mapping: `effort` → `reasoning.effort`, `budget` → `reasoning.max_tokens`, `excludeReasoning` → OpenRouter exclude. Injected `fetchFn` test asserts request body. |
+| `examples/openrouter-react/src/App.tsx` + webui | ~60 | Capability-aware controls: disabled / Fast-Balanced-Deep / token budget slider. No raw debug UI in regular example. |
+| `packages/runtime` + `packages/render-core` | ~80 | Preserve `kind` in state. Hide `kind: "raw"` unless render policy is `"debug"`. Add `"status"` display mode (currently only `"hidden"` / `"summary"`). |
+
+**P2 — defer until a second request-owning adapter exists:**
+
+- `packages/adapters-openai / adapters-anthropic / adapters-gemini` request policy mapping (~80-150 LOC each). Only adapters that own requests, not pure stream normalizers.
+- `finish_reason=content_filter` → `run.error category=policy code=MODEL_OUTPUT_FILTERED`. Preserve `native_finish_reason`.
+- OpenRouter annotations / images / audio / logprobs — these are NOT reasoning. Do not balloon scope.
+
+**Deferred entirely:**
+
+- `reasoning.raw.delta` event family. Protocol commitment with privacy/renderer consequences. Defer until a clear product requirement for raw CoT inspection appears.
+- `@agent-ux/policy` package. Too early. Revisit only when 2+ request-owning adapters share enough code.
+- Logprobs, audio, image output protocol families.
+
+### Landmines (must address in P0 fixtures/tests)
+
+1. **Reasoning/content/tool deltas interleave.** Adapter needs independent lifecycle state for text, reasoning, and tools. Don't assume reasoning ends before content starts. Add an interleaved fixture.
+2. **`reasoning_details[].type` values are provider-ish strings.** Normalize defensively; don't hard-code only the probed types.
+3. **Existing fixtures assert hidden reasoning doesn't leak.** Behavior change will break them unless raw vs summary distinguished by `kind`.
+4. **`display: "summary"` currently means provider-public summary.** Mapping raw CoT into `summary` would leak chain-of-thought in the React example immediately. The `kind` field is what prevents this.
+5. **`finish_reason=length` with non-empty content is not always an error.** May be partial-but-useful. P0 emits `MODEL_OUTPUT_TRUNCATED` only for empty/near-empty. Non-empty length finishes emit `run.finished` with `metadata.truncated: true`.
+6. **Usage may arrive in a final chunk with no `choices`.** Don't tie usage extraction to the choice loop.
+7. **Cost fields may be float or string** depending on vendor/route. Loose validate, normalize to number only when safe.
+8. **Request policy in `@agent-ux/protocol` is wrong coupling.** Protocol = wire-level event schema. Reasoning controls = invocation API. Keep them separate.
+
+### Out of scope for M23
+
+- Component library, styling, design system work.
+- Provider SDK integration.
+- Automated live provider smoke tests beyond what already exists.
+- LangChain / LangGraph runtime integration.
+- DeepSeek / Kimi / Qwen / LM Studio / generic OpenAI-compatible native adapter work.
+- Harness extraction.
+- Markdown renderer work.
+- npm publishing changes.
+- Reusable tool registry / runtime APIs.
+- Vue/Svelte wrapper proof (bumped to M24+).
+
+### How to resume
+
+1. Read this section (M23 Plan).
+2. `git status` — current branch is `main`. M22 changes are still uncommitted (Changelog/handover/tsconfig/openrouter-webui/openrouter-react). Decide whether to commit M22 first or carry it into M23.
+3. Start P0 by reading `examples/openrouter-webui/server/agentux-stream.ts:87-142` (the chunk normalization loop) and `packages/protocol/src/events.ts:128-133` (AgentUXUsage). Those are the two surfaces M23 P0 touches.
+4. Resume Codex thread for follow-up questions: `/codex` (will offer to continue session `019e301c-b146-7b53-8369-b08ad119a0a6`).
