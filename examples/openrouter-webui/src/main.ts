@@ -22,6 +22,9 @@ import "./app.css";
 const form = byId<HTMLFormElement>("run-form");
 const promptInput = byId<HTMLTextAreaElement>("prompt-input");
 const modelInput = byId<HTMLInputElement>("model-input");
+const reasoningModeInput = byId<HTMLSelectElement>("reasoning-mode-input");
+const reasoningBudgetInput = byId<HTMLInputElement>("reasoning-budget-input");
+const excludeReasoningInput = byId<HTMLInputElement>("exclude-reasoning-input");
 const demoToolInput = byId<HTMLInputElement>("demo-tool-input");
 const demoArtifactInput = byId<HTMLInputElement>("demo-artifact-input");
 const demoCapabilityInput = byId<HTMLInputElement>("demo-capability-input");
@@ -56,6 +59,8 @@ const clientId = getOrCreateClientId();
 const pendingClientActions = new Set<string>();
 
 runtime.subscribe(render);
+reasoningModeInput.addEventListener("change", updateReasoningBudgetState);
+updateReasoningBudgetState();
 render();
 
 form.addEventListener("submit", (event) => {
@@ -136,6 +141,8 @@ async function startRun(options: { resume: boolean }): Promise<void> {
         : {
           prompt: promptInput.value,
           model: modelInput.value,
+          reasoning: reasoningRequestPolicy(),
+          excludeReasoning: excludeReasoningInput.checked,
           demoTool: demoToolInput.checked,
           demoArtifact: demoArtifactInput.checked,
           demoCapability: demoCapabilityInput.checked,
@@ -178,6 +185,38 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     client.close();
     render();
   }
+}
+
+function updateReasoningBudgetState(): void {
+  reasoningBudgetInput.disabled = reasoningModeInput.value !== "budget";
+}
+
+function reasoningRequestPolicy():
+  | { mode: "auto" }
+  | { mode: "off" }
+  | { mode: "effort"; effort: "low" | "medium" | "high" }
+  | { mode: "budget"; budget: { maxReasoningTokens: number } } {
+  switch (reasoningModeInput.value) {
+    case "off":
+      return { mode: "off" };
+    case "low":
+    case "medium":
+    case "high":
+      return { mode: "effort", effort: reasoningModeInput.value };
+    case "budget":
+      return {
+        mode: "budget",
+        budget: { maxReasoningTokens: positiveIntegerValue(reasoningBudgetInput.value, 512) },
+      };
+    case "auto":
+    default:
+      return { mode: "auto" };
+  }
+}
+
+function positiveIntegerValue(value: string, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function render(): void {

@@ -100,6 +100,60 @@ describe("validateAgentUXEvent", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("accepts reasoning summary kind and extended run usage fields", () => {
+    const reasoning = agentUXEventBuilders.reasoningSummary(meta, {
+      reasoningId: "rsn_validation",
+      summary: "Public provider summary.",
+      kind: "summary",
+    });
+    const finished = agentUXEventBuilders.runFinished(meta, {
+      usage: {
+        inputTokens: 10,
+        outputTokens: 5,
+        reasoningTokens: 3,
+        cachedInputTokens: 4,
+        totalTokens: 15,
+        cost: 0.0004,
+        currency: "USD",
+        webSearchRequests: 2,
+      },
+    });
+
+    expect(validateAgentUXEvent(reasoning)).toEqual({ ok: true, event: reasoning });
+    expect(validateAgentUXEvent(finished)).toEqual({ ok: true, event: finished });
+  });
+
+  it("rejects invalid reasoning summary kind and extended usage field types", () => {
+    const reasoning = agentUXEventBuilders.reasoningSummary(meta, {
+      reasoningId: "rsn_validation",
+      summary: "Public provider summary.",
+    });
+    const finished = agentUXEventBuilders.runFinished(meta, {});
+
+    expect(validateAgentUXEvent({
+      ...reasoning,
+      payload: { ...reasoning.payload, kind: "provider_private_trace" },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.kind",
+          message: "kind must be one of: summary, raw, encrypted when present.",
+        },
+      ]),
+    });
+    expect(validateAgentUXEvent({
+      ...finished,
+      payload: {
+        usage: {
+          cachedInputTokens: "4",
+          cost: "0.0004",
+          webSearchRequests: "2",
+        },
+      },
+    })).toMatchObject({ ok: false });
+  });
+
   it("accepts a tool call capabilityId string", () => {
     const event = agentUXEventBuilders.toolCallStarted(meta, {
       toolCallId: "tool_1",

@@ -1,4 +1,5 @@
 import {
+  type AgentUXAdapterCapabilities,
   type AgentUXAdapterInput,
   defineAgentUXAdapter,
   emptyAgentUXAdapterCapabilities,
@@ -98,11 +99,12 @@ type OpenAIStreamRecord = {
   [key: string]: unknown;
 };
 
-export const openAIAdapterCapabilities = {
+export const openAIAdapterCapabilities: AgentUXAdapterCapabilities = {
   ...emptyAgentUXAdapterCapabilities,
   textStreaming: true,
   toolCallStreaming: true,
   reasoningSummary: true,
+  reasoning: { emits: "summary", control: "none" },
   parallelToolCalls: true,
   structuredOutput: true,
 };

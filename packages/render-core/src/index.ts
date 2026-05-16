@@ -393,7 +393,9 @@ function toReasoningItem(
 
   const done = reasoning.status === "done" || reasoning.finishedAt !== undefined;
   const showSummary =
-    policy.reasoning.show === "summary" || policy.reasoning.show === "debug";
+    policy.reasoning.show === "debug" ||
+    (policy.reasoning.show === "summary" && reasoning.summaryKind !== "raw" &&
+      reasoning.summaryKind !== "encrypted");
   const open = done
     ? !policy.reasoning.collapseWhenDone
     : policy.reasoning.defaultOpenWhileRunning;

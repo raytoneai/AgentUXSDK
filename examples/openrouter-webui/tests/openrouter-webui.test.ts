@@ -40,6 +40,7 @@ import {
   DEFAULT_OPENROUTER_MODEL,
   parseOpenRouterChatCompletionSSE,
   streamOpenRouterChatCompletions,
+  type OpenRouterChatCompletionChunk,
   stringToAsyncChunks,
 } from "../server/openrouter";
 import { isOpenRouterApiPath } from "../vite.config";
@@ -147,12 +148,190 @@ describe("openrouter-webui example", () => {
 
     expect(normalized.map((chunk) => chunk.type)).toEqual([
       "run.started",
+      "reasoning.status",
       "text.delta",
       "text.delta",
+      "reasoning.finished",
       "run.finished",
     ]);
     expect(JSON.stringify(normalized)).not.toContain("hidden reasoning");
     expect(JSON.stringify(normalized)).not.toContain("reasoning_details");
+  });
+
+  it("maps OpenRouter reasoning details without leaking raw reasoning by default", async () => {
+    const chunks: OpenRouterChatCompletionChunk[] = [
+      {
+        id: "chatcmpl_reasoning",
+        model: DEFAULT_OPENROUTER_MODEL,
+        choices: [{ index: 0, delta: { reasoning: "private raw trace" }, finish_reason: null }],
+      },
+      {
+        id: "chatcmpl_reasoning",
+        choices: [{
+          index: 0,
+          delta: {
+            reasoning_details: [
+              { type: "reasoning.summary", text: "Public summary." },
+              { type: "reasoning.encrypted", data: "opaque encrypted reasoning" },
+            ],
+          },
+          finish_reason: null,
+        }],
+      },
+      {
+        id: "chatcmpl_reasoning",
+        choices: [{ index: 0, delta: { content: "Final answer." }, finish_reason: "stop" }],
+      },
+    ];
+
+    const events = await collect(streamOpenRouterAgentUXEvents(chunks, {
+      runId: "run_openrouter_reasoning",
+      now: () => 1760000200000,
+      idFactory: (prefix) => `${prefix}_fixed`,
+    }, {
+      model: DEFAULT_OPENROUTER_MODEL,
+    }));
+    const runtime = createAgentUXRuntime();
+    runtime.dispatchMany(events);
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "reasoning.status",
+      "reasoning.summary",
+      "text.started",
+      "text.delta",
+      "reasoning.finished",
+      "text.finished",
+      "run.finished",
+    ]);
+    expect(JSON.stringify(events)).not.toContain("private raw trace");
+    expect(JSON.stringify(events)).not.toContain("opaque encrypted reasoning");
+    expect(events.find((event) => event.type === "reasoning.summary")?.payload).toEqual({
+      reasoningId: "rsn_openrouter",
+      summary: "Public summary.",
+      kind: "summary",
+      format: "markdown",
+    });
+    expect(createAgentUXViewModel(runtime.getState()).timeline).toEqual([
+      expect.objectContaining({ kind: "reasoning", summary: undefined }),
+      expect.objectContaining({ kind: "message", text: "Final answer." }),
+    ]);
+    expect(createAgentUXViewModel(runtime.getState(), {
+      policy: { reasoning: { show: "summary" } },
+    }).timeline[0]).toMatchObject({
+      kind: "reasoning",
+      summary: "Public summary.",
+    });
+  });
+
+  it("plumbs OpenRouter usage extras and provider finish metadata into run.finished", async () => {
+    const chunks: OpenRouterChatCompletionChunk[] = [
+      {
+        id: "chatcmpl_usage",
+        model: DEFAULT_OPENROUTER_MODEL,
+        provider: "test-provider",
+        system_fingerprint: "fp_123",
+        service_tier: "auto",
+        choices: [{
+          index: 0,
+          delta: { content: "Answer" },
+          finish_reason: "stop",
+          native_finish_reason: "stop",
+        }],
+        usage: {
+          prompt_tokens: 10,
+          prompt_tokens_details: { cached_tokens: 4 },
+          completion_tokens: 6,
+          completion_tokens_details: { reasoning_tokens: 3 },
+          total_tokens: 16,
+          cost: "0.00042",
+          cost_details: { currency: "USD" },
+          server_tool_use: { web_search_requests: 2 },
+        },
+      },
+    ];
+
+    const events = await collect(streamOpenRouterAgentUXEvents(chunks, {
+      runId: "run_openrouter_usage",
+      now: () => 1760000200000,
+    }, {
+      model: DEFAULT_OPENROUTER_MODEL,
+    }));
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run.finished",
+      payload: {
+        usage: {
+          inputTokens: 10,
+          outputTokens: 6,
+          reasoningTokens: 3,
+          cachedInputTokens: 4,
+          totalTokens: 16,
+          cost: 0.00042,
+          currency: "USD",
+          webSearchRequests: 2,
+        },
+        metadata: {
+          provider: {
+            name: "openrouter",
+            model: DEFAULT_OPENROUTER_MODEL,
+            provider: "test-provider",
+            systemFingerprint: "fp_123",
+            serviceTier: "auto",
+            finishReason: "stop",
+            nativeFinishReason: "stop",
+          },
+        },
+      },
+    });
+  });
+
+  it("treats empty length finishes as model errors and non-empty length finishes as truncated success", async () => {
+    const emptyLengthEvents = await collect(streamOpenRouterAgentUXEvents([
+      {
+        id: "chatcmpl_empty_length",
+        choices: [{ index: 0, delta: {}, finish_reason: "length" }],
+      },
+    ], {
+      runId: "run_empty_length",
+      now: () => 1760000200000,
+    }, {
+      model: DEFAULT_OPENROUTER_MODEL,
+    }));
+    const partialLengthEvents = await collect(streamOpenRouterAgentUXEvents([
+      {
+        id: "chatcmpl_partial_length",
+        choices: [{ index: 0, delta: { content: "Partial answer" }, finish_reason: "length" }],
+      },
+    ], {
+      runId: "run_partial_length",
+      now: () => 1760000200000,
+    }, {
+      model: DEFAULT_OPENROUTER_MODEL,
+    }));
+
+    expect(emptyLengthEvents.map((event) => event.type)).toEqual(["run.started", "run.error"]);
+    expect(emptyLengthEvents.at(-1)?.payload).toMatchObject({
+      code: "MODEL_OUTPUT_TRUNCATED",
+      category: "model",
+      retryable: false,
+      userMessage: "The model output was truncated before producing a usable answer.",
+    });
+    expect(partialLengthEvents.map((event) => event.type)).toEqual([
+      "run.started",
+      "text.started",
+      "text.delta",
+      "text.finished",
+      "run.finished",
+    ]);
+    expect(partialLengthEvents.at(-1)?.payload).toMatchObject({
+      metadata: {
+        truncated: true,
+        provider: {
+          finishReason: "length",
+        },
+      },
+    });
   });
 
   it("maps OpenRouter tool calls into canonical tool events", async () => {
@@ -269,6 +448,30 @@ describe("openrouter-webui example", () => {
     });
   });
 
+  it("maps reasoning request policy into the OpenRouter request body", async () => {
+    let requestBody: unknown;
+    const chunks = await collect(streamOpenRouterChatCompletions({
+      apiKey: "test-key",
+      model: DEFAULT_OPENROUTER_MODEL,
+      messages: [{ role: "user", content: "think briefly" }],
+      reasoning: { mode: "effort", effort: "high" },
+      excludeReasoning: true,
+      fetchFn: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        requestBody = JSON.parse(String(init?.body ?? "{}"));
+        return new Response("data: [DONE]\n\n", { status: 200 });
+      }) as typeof fetch,
+    }));
+
+    expect(chunks).toEqual([]);
+    expect(requestBody).toMatchObject({
+      model: DEFAULT_OPENROUTER_MODEL,
+      reasoning: {
+        effort: "high",
+        exclude: true,
+      },
+    });
+  });
+
   it("passes the demo tool flag from the API request into the OpenRouter request", async () => {
     const originalApiKey = process.env.OPENROUTER_API_KEY;
     const originalFetch = globalThis.fetch;
@@ -302,6 +505,57 @@ describe("openrouter-webui example", () => {
         model: DEFAULT_OPENROUTER_MODEL,
         tools: DEMO_OPENROUTER_TOOLS,
         tool_choice: DEMO_OPENROUTER_TOOL_CHOICE,
+      });
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("passes reasoning policy from the API request into the OpenRouter request", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const request = new FakeRequest({
+      prompt: "think within budget",
+      model: DEFAULT_OPENROUTER_MODEL,
+      reasoning: {
+        mode: "budget",
+        budget: { maxReasoningTokens: 256, reserveOutputTokens: 128 },
+      },
+      excludeReasoning: true,
+    });
+    const response = new FakeResponse();
+    let requestBody: unknown;
+    let resolveFetchCalled: () => void = () => {};
+    const fetchCalled = new Promise<void>((resolve) => {
+      resolveFetchCalled = resolve;
+    });
+
+    process.env.OPENROUTER_API_KEY = "test-key";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBody = JSON.parse(String(init?.body ?? "{}"));
+      resolveFetchCalled();
+      return new Response("data: [DONE]\n\n", { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      await handleApiRequest(
+        request as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await fetchCalled;
+
+      expect(requestBody).toMatchObject({
+        model: DEFAULT_OPENROUTER_MODEL,
+        reasoning: {
+          max_tokens: 256,
+          reserve_output_tokens: 128,
+          exclude: true,
+        },
       });
     } finally {
       if (originalApiKey === undefined) {
@@ -1276,17 +1530,19 @@ describe("openrouter-webui example", () => {
 
     expect(events.map((event) => event.type)).toEqual([
       "run.started",
+      "reasoning.status",
       "text.started",
       "text.delta",
       "text.delta",
+      "reasoning.finished",
       "text.finished",
       "run.finished",
     ]);
-    expect(events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
     expect(JSON.stringify(events)).not.toContain("hidden reasoning");
     expect(JSON.stringify(events)).not.toContain("reasoning_details");
-    expect(events.at(-1)?.payload).toEqual({
+    expect(events.at(-1)?.payload).toMatchObject({
       usage: {
         inputTokens: 5,
         outputTokens: 7,
@@ -1390,7 +1646,7 @@ describe("openrouter-webui example", () => {
     );
 
     expect(afterSeq).toBe(3);
-    expect(replayEventsAfterSeq(events, afterSeq).map((event) => event.seq)).toEqual([4, 5, 6]);
+    expect(replayEventsAfterSeq(events, afterSeq).map((event) => event.seq)).toEqual([4, 5, 6, 7, 8]);
   });
 
   it("detects when requested resume seq is older than the replay buffer", async () => {

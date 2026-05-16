@@ -9,6 +9,7 @@ import {
   CAPABILITY_ITEM_KINDS,
   CAPABILITY_KINDS,
   CAPABILITY_SOURCE_KINDS,
+  REASONING_SUMMARY_KINDS,
   REASONING_STATUSES,
   RUN_ERROR_CATEGORIES,
   STATE_PATCH_FORMATS,
@@ -157,6 +158,7 @@ function validatePayload(
     case "reasoning.summary":
       requiredNonEmptyString(payload, "reasoningId", "$.payload", issue);
       requiredString(payload, "summary", "$.payload", issue);
+      optionalEnum(payload, "kind", REASONING_SUMMARY_KINDS, "$.payload", issue);
       optionalEnum(payload, "format", TEXT_FORMATS, "$.payload", issue);
       break;
     case "reasoning.finished":
@@ -342,7 +344,11 @@ function optionalUsage(payload: Record<string, unknown>, issue: IssueSink): void
   optionalNumber(payload.usage, "inputTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "outputTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "reasoningTokens", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "cachedInputTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "totalTokens", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "cost", "$.payload.usage", issue);
+  optionalString(payload.usage, "currency", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "webSearchRequests", "$.payload.usage", issue);
 }
 
 function requiredPresent(

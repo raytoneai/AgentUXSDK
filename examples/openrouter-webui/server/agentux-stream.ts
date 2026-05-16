@@ -12,12 +12,14 @@ import type { AgentUXEvent, RunErrorCategory } from "@agent-ux/protocol";
 import {
   DEMO_OPENROUTER_TOOL_NAME,
   type OpenRouterChatCompletionChunk,
+  type OpenRouterReasoningDetail,
   type OpenRouterStreamError,
   type OpenRouterUsage,
 } from "./openrouter";
 
 export const OPENROUTER_TEXT_ID = "openrouter_text";
 export const OPENROUTER_MESSAGE_ID = "openrouter_message";
+export const OPENROUTER_REASONING_ID = "rsn_openrouter";
 
 export type OpenRouterAdapterOptions = {
   model: string;
@@ -41,6 +43,16 @@ type OpenRouterToolCallState = {
   completed: boolean;
 };
 
+type OpenRouterRunFinishState = {
+  finishReason?: string;
+  nativeFinishReason?: string;
+  provider?: string;
+  systemFingerprint?: string;
+  serviceTier?: string;
+  model?: string;
+  outputText: string;
+};
+
 export async function* streamOpenRouterAgentUXEvents(
   input: AsyncIterable<OpenRouterChatCompletionChunk> | Iterable<OpenRouterChatCompletionChunk>,
   context: AgentUXAdapterContext,
@@ -58,7 +70,12 @@ export async function* toOpenRouterNormalizedAdapterChunks(
 ): AsyncIterable<AgentUXNormalizedAdapterChunk> {
   let usage: OpenRouterUsage | undefined;
   let awaitingApproval = false;
+  let reasoningStarted = false;
   const toolCalls = new Map<string, OpenRouterToolCallState>();
+  const finishState: OpenRouterRunFinishState = {
+    model: options.model,
+    outputText: "",
+  };
 
   yield {
     type: "run.started",
@@ -83,10 +100,31 @@ export async function* toOpenRouterNormalizedAdapterChunks(
       if (chunk.usage) {
         usage = chunk.usage;
       }
+      updateOpenRouterFinishState(finishState, chunk);
 
       for (const choice of chunk.choices ?? []) {
+        updateOpenRouterChoiceFinishState(finishState, choice);
+        const reasoningChunks = openRouterReasoningChunks(choice.delta);
+        for (const reasoningChunk of reasoningChunks) {
+          if (!reasoningStarted) {
+            reasoningStarted = true;
+            yield {
+              type: "reasoning.status",
+              payload: {
+                reasoningId: OPENROUTER_REASONING_ID,
+                status: "thinking",
+                label: "Reasoning",
+              },
+            };
+          }
+          if (reasoningChunk) {
+            yield reasoningChunk;
+          }
+        }
+
         const content = choice.delta?.content;
         if (typeof content === "string" && content.length > 0) {
+          finishState.outputText += content;
           yield {
             type: "text.delta",
             messageId: OPENROUTER_MESSAGE_ID,
@@ -157,15 +195,105 @@ export async function* toOpenRouterNormalizedAdapterChunks(
       }
     }
 
+    if (reasoningStarted) {
+      yield {
+        type: "reasoning.finished",
+        payload: {
+          reasoningId: OPENROUTER_REASONING_ID,
+        },
+      };
+    }
+
+    if (finishState.finishReason === "length" && isEmptyOutput(finishState.outputText)) {
+      yield {
+        type: "run.error",
+        payload: {
+          code: "MODEL_OUTPUT_TRUNCATED",
+          category: "model",
+          retryable: false,
+          userMessage: "The model output was truncated before producing a usable answer.",
+          developerMessage: "OpenRouter returned finish_reason=length before emitting usable output.",
+          metadata: openRouterRunMetadata(options, finishState, { truncated: true }),
+        },
+      };
+      return;
+    }
+
     if (!awaitingApproval) {
       yield {
         type: "run.finished",
-        payload: runFinishedPayload(usage),
+        payload: runFinishedPayload(usage, options, finishState),
       };
     }
   } catch (error) {
     yield openRouterErrorChunk(error);
   }
+}
+
+function openRouterReasoningChunks(
+  delta: NonNullable<OpenRouterChatCompletionChunk["choices"]>[number]["delta"] | undefined,
+): Array<AgentUXNormalizedAdapterChunk | undefined> {
+  if (!delta) {
+    return [];
+  }
+
+  const chunks: Array<AgentUXNormalizedAdapterChunk | undefined> = [];
+
+  if (typeof delta.reasoning === "string" && delta.reasoning.length > 0) {
+    chunks.push(undefined);
+  }
+
+  for (const detail of reasoningDetails(delta.reasoning_details)) {
+    const kind = reasoningDetailKind(detail);
+    if (kind === "summary") {
+      const summary = reasoningDetailText(detail);
+      if (summary !== undefined && summary.length > 0) {
+        chunks.push({
+          type: "reasoning.summary",
+          payload: {
+            reasoningId: OPENROUTER_REASONING_ID,
+            summary,
+            kind: "summary",
+            format: "markdown",
+          },
+        });
+        continue;
+      }
+    }
+
+    chunks.push(undefined);
+  }
+
+  return chunks;
+}
+
+function reasoningDetails(value: unknown): OpenRouterReasoningDetail[] {
+  if (Array.isArray(value)) {
+    return value.filter(isRecord);
+  }
+
+  return isRecord(value) ? [value] : [];
+}
+
+function reasoningDetailKind(detail: OpenRouterReasoningDetail): "summary" | "raw" | "encrypted" {
+  const type = typeof detail.type === "string" ? detail.type.toLowerCase() : "";
+  if (type.includes("summary")) {
+    return "summary";
+  }
+  if (type.includes("encrypted")) {
+    return "encrypted";
+  }
+  return "raw";
+}
+
+function reasoningDetailText(detail: OpenRouterReasoningDetail): string | undefined {
+  if (typeof detail.summary === "string") {
+    return detail.summary;
+  }
+  if (typeof detail.text === "string") {
+    return detail.text;
+  }
+  return undefined;
 }
 
 function* completeOpenRouterToolCall(
@@ -341,18 +469,100 @@ function openRouterErrorChunk(error: unknown): AgentUXNormalizedAdapterChunk {
 
 function runFinishedPayload(
   usage: OpenRouterUsage | undefined,
+  options: OpenRouterAdapterOptions,
+  finishState: OpenRouterRunFinishState,
 ): Extract<AgentUXNormalizedAdapterChunk, { type: "run.finished" }>["payload"] {
+  const metadata = openRouterRunMetadata(options, finishState);
   if (!usage) {
-    return {};
+    return Object.keys(metadata).length > 0 ? { metadata } : {};
   }
 
   return {
     usage: usageFromTokenCounts({
       inputTokens: usage.prompt_tokens,
       outputTokens: usage.completion_tokens,
+      reasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
+      cachedInputTokens: usage.prompt_tokens_details?.cached_tokens,
       totalTokens: usage.total_tokens,
+      cost: numberValue(usage.cost),
+      currency: usage.cost_details?.currency,
+      webSearchRequests: usage.server_tool_use?.web_search_requests,
     }),
+    metadata,
   };
+}
+
+function updateOpenRouterFinishState(
+  state: OpenRouterRunFinishState,
+  chunk: OpenRouterChatCompletionChunk,
+): void {
+  state.model = chunk.model ?? state.model;
+  state.provider = chunk.provider ?? state.provider;
+  state.systemFingerprint = chunk.system_fingerprint ?? state.systemFingerprint;
+  state.serviceTier = chunk.service_tier ?? state.serviceTier;
+}
+
+function updateOpenRouterChoiceFinishState(
+  state: OpenRouterRunFinishState,
+  choice: NonNullable<OpenRouterChatCompletionChunk["choices"]>[number],
+): void {
+  if (typeof choice.finish_reason === "string") {
+    state.finishReason = choice.finish_reason;
+  }
+  if (typeof choice.native_finish_reason === "string") {
+    state.nativeFinishReason = choice.native_finish_reason;
+  }
+}
+
+function openRouterRunMetadata(
+  options: OpenRouterAdapterOptions,
+  finishState: OpenRouterRunFinishState,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const provider: Record<string, unknown> = {
+    name: "openrouter",
+    model: finishState.model ?? options.model,
+  };
+  if (finishState.provider !== undefined) {
+    provider.provider = finishState.provider;
+  }
+  if (finishState.systemFingerprint !== undefined) {
+    provider.systemFingerprint = finishState.systemFingerprint;
+  }
+  if (finishState.serviceTier !== undefined) {
+    provider.serviceTier = finishState.serviceTier;
+  }
+  if (finishState.finishReason !== undefined) {
+    provider.finishReason = finishState.finishReason;
+  }
+  if (finishState.nativeFinishReason !== undefined) {
+    provider.nativeFinishReason = finishState.nativeFinishReason;
+  }
+
+  const metadata: Record<string, unknown> = {
+    ...extra,
+    provider,
+  };
+  if (finishState.finishReason === "length" && !isEmptyOutput(finishState.outputText)) {
+    metadata.truncated = true;
+  }
+
+  return metadata;
+}
+
+function isEmptyOutput(outputText: string): boolean {
+  return outputText.trim().length === 0;
+}
+
+function numberValue(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
 }
 
 function openRouterErrorCategory(error: unknown): RunErrorCategory {

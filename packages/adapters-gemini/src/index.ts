@@ -1,4 +1,5 @@
 import {
+  type AgentUXAdapterCapabilities,
   type AgentUXAdapterInput,
   defineAgentUXAdapter,
   emptyAgentUXAdapterCapabilities,
@@ -55,10 +56,11 @@ type GeminiGenerateContentResponseChunk = {
   modelVersion?: string;
 };
 
-export const geminiAdapterCapabilities = {
+export const geminiAdapterCapabilities: AgentUXAdapterCapabilities = {
   ...emptyAgentUXAdapterCapabilities,
   textStreaming: true,
   toolCallStreaming: true,
+  reasoning: { emits: "none", control: "none" },
   parallelToolCalls: true,
   structuredOutput: true,
 };

@@ -4,6 +4,40 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M23 - OpenRouter Reasoning and Request Policy
+
+Added:
+
+- Added `ReasoningSummaryPayload.kind` so renderers can distinguish public summaries from raw or encrypted reasoning payloads.
+- Added extended `AgentUXUsage` fields for cached input tokens, reasoning tokens, cost, currency, and web search request counts.
+- Added structured reasoning capability declarations and request policy types in `@agent-ux/adapters-core`, with mismatch validation helpers.
+- Added OpenRouter request mapping for reasoning effort, reasoning token budget, and `excludeReasoning`.
+- Added minimal WebUI and React example controls for reasoning mode, token budget, and excluding provider reasoning from responses.
+- Added OpenRouter fixture coverage for raw-only reasoning, provider-public summaries, encrypted reasoning details, usage extras, provider finish metadata, and request policy body mapping.
+
+Changed:
+
+- OpenRouter Chat Completions streams now emit canonical `reasoning.status`, provider-public `reasoning.summary`, and `reasoning.finished` events without serializing raw or encrypted reasoning details.
+- Runtime preserves reasoning summary kind, and render-core hides raw/encrypted summaries unless debug policy is explicitly requested.
+- Existing adapter capability declarations now include structured reasoning emission/control metadata.
+
+Fixed:
+
+- Plumbed OpenRouter `completion_tokens_details.reasoning_tokens`, `prompt_tokens_details.cached_tokens`, `cost`, `cost_details.currency`, and `server_tool_use.web_search_requests` into `run.finished.payload.usage`.
+- Preserved OpenRouter provider identity, system fingerprint, service tier, finish reason, and native finish reason in `run.finished.payload.metadata.provider`.
+- Treats `finish_reason = "length"` with empty output as `run.error` code `MODEL_OUTPUT_TRUNCATED`; non-empty length finishes now complete with `metadata.truncated = true`.
+
+Kept out:
+
+- Did not add raw chain-of-thought display to normal user or summary modes.
+- Did not implement OpenRouter annotations, images, audio, logprobs, or `content_filter` terminal handling.
+- Did not add request-policy mapping to packaged OpenAI, Anthropic, or Gemini adapters.
+- Did not add reusable provider request orchestration or reusable UI components.
+
+Verified:
+
+- `npm run check` passes with 19 test files and 198 tests.
+
 ### M22 - React OpenRouter Example
 
 Added:

@@ -50,6 +50,7 @@ describe("Gemini adapter", () => {
       toolCallStreaming: true,
       reasoningSummary: false,
       rawReasoning: false,
+      reasoning: { emits: "none", control: "none" },
       parallelToolCalls: true,
     });
     expect(packageJson.dependencies ?? {}).not.toHaveProperty("@google/genai");

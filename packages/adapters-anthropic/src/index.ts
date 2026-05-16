@@ -1,4 +1,5 @@
 import {
+  type AgentUXAdapterCapabilities,
   type AgentUXAdapterInput,
   defineAgentUXAdapter,
   emptyAgentUXAdapterCapabilities,
@@ -134,10 +135,11 @@ type AnthropicBlockState =
       reasoningId: string;
     };
 
-export const anthropicAdapterCapabilities = {
+export const anthropicAdapterCapabilities: AgentUXAdapterCapabilities = {
   ...emptyAgentUXAdapterCapabilities,
   textStreaming: true,
   toolCallStreaming: true,
+  reasoning: { emits: "status", control: "none" },
   parallelToolCalls: true,
   structuredOutput: true,
 };

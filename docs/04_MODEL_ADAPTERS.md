@@ -45,12 +45,37 @@ export type AgentUXAdapterCapabilities = {
   reasoningSummary: boolean;
   rawReasoning: boolean;
   encryptedReasoning: boolean;
+  reasoning: ReasoningCapability;
   parallelToolCalls: boolean;
   structuredOutput: boolean;
   vision: boolean;
   audio: boolean;
 };
+
+export type ReasoningCapability = {
+  emits: "none" | "status" | "summary" | "raw" | "encrypted";
+  control: "none" | "effort" | "budget" | "effort-and-budget";
+};
+
+export type ReasoningRequestPolicy =
+  | { mode: "off" }
+  | {
+      mode: "effort";
+      effort: "minimal" | "low" | "medium" | "high" | { provider: string; value: string };
+    }
+  | {
+      mode: "budget";
+      budget: { maxReasoningTokens: number; reserveOutputTokens?: number };
+    }
+  | { mode: "auto" };
+
+export type ReasoningAdapterOptions = {
+  reasoning?: ReasoningRequestPolicy;
+  excludeReasoning?: boolean;
+};
 ```
+
+`ReasoningRequestPolicy` 属于 adapter/request API，不属于 `@agent-ux/protocol` 下行事件协议。请求拥有者必须在发 provider 请求前校验 policy 与 `ReasoningCapability.control` 是否匹配；不要静默降级。
 
 ## Adapter 不该做什么
 
@@ -92,10 +117,10 @@ reasoning.finished
 
 处理规则：
 
-- raw hidden reasoning：不要输出给 user visibility。
-- provider 提供公开 reasoning summary：可转成 `reasoning.summary`。
+- raw hidden reasoning：不要输出给普通 user visibility；如果确实保留到 canonical event，必须标记 `reasoning.summary.payload.kind = "raw"`，并只允许 debug policy 展示。
+- provider 提供公开 reasoning summary：可转成 `reasoning.summary`，并标记 `kind = "summary"`。
 - provider 只表示正在推理：转成 `reasoning.status`。
-- provider 有 encrypted reasoning：保存到 hidden metadata 或 adapter 内部上下文，不输出给普通 UI。
+- provider 有 encrypted reasoning：保存到 hidden metadata 或 adapter 内部上下文；如果进入 canonical event，必须标记 `kind = "encrypted"`，普通 UI 不展示。
 
 ### Tool calls
 

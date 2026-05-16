@@ -33,6 +33,7 @@ describe("OpenAI adapter", () => {
       toolCallStreaming: true,
       reasoningSummary: true,
       rawReasoning: false,
+      reasoning: { emits: "summary", control: "none" },
       parallelToolCalls: true,
     });
   });

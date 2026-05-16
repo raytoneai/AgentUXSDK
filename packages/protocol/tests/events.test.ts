@@ -30,7 +30,16 @@ const builderCases: BuilderCase[] = [
     type: "run.finished",
     build: (meta) =>
       agentUXEventBuilders.runFinished(meta, {
-        usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
+        usage: {
+          inputTokens: 1,
+          outputTokens: 2,
+          reasoningTokens: 1,
+          cachedInputTokens: 1,
+          totalTokens: 3,
+          cost: 0.001,
+          currency: "USD",
+          webSearchRequests: 1,
+        },
       }),
   },
   {
@@ -100,6 +109,7 @@ const builderCases: BuilderCase[] = [
       agentUXEventBuilders.reasoningSummary(meta, {
         reasoningId: "rsn_1",
         summary: "Checked the request.",
+        kind: "summary",
         format: "plain",
       }),
   },

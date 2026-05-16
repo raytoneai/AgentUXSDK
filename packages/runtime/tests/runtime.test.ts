@@ -310,6 +310,30 @@ describe("Agent UX runtime reducer behavior", () => {
     expect(state.runs.run_inline?.reasoning.rsn_policy?.collapsed).toBe(false);
   });
 
+  it("preserves reasoning summary kind for render policy decisions", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningStatus(meta(2), {
+        reasoningId: "rsn_raw",
+        status: "thinking",
+      }),
+      agentUXEventBuilders.reasoningSummary(meta(3), {
+        reasoningId: "rsn_raw",
+        summary: "private raw trace",
+        kind: "raw",
+      }),
+      agentUXEventBuilders.reasoningFinished(meta(4), {
+        reasoningId: "rsn_raw",
+      }),
+    ]);
+
+    expect(state.runs.run_inline?.reasoning.rsn_raw).toMatchObject({
+      status: "done",
+      summary: "private raw trace",
+      summaryKind: "raw",
+    });
+  });
+
   it("applies text deltas to the correct text item and message", () => {
     const state = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), {}),

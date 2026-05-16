@@ -74,6 +74,7 @@ export const REASONING_STATUSES = [
   "summarizing",
   "done",
 ] as const;
+export const REASONING_SUMMARY_KINDS = ["summary", "raw", "encrypted"] as const;
 
 export const TOOL_CALL_SAFETY_LEVELS = ["safe", "needs_approval", "sensitive"] as const;
 export const TOOL_CALL_ARGS_FORMATS = ["json-fragment", "text"] as const;
@@ -100,6 +101,7 @@ export type TerminalStatus = typeof TERMINAL_STATUSES[number];
 export type TextRole = typeof TEXT_ROLES[number];
 export type TextFormat = typeof TEXT_FORMATS[number];
 export type ReasoningStatus = typeof REASONING_STATUSES[number];
+export type ReasoningSummaryKind = typeof REASONING_SUMMARY_KINDS[number];
 export type ToolCallSafety = typeof TOOL_CALL_SAFETY_LEVELS[number];
 export type ToolCallArgsFormat = typeof TOOL_CALL_ARGS_FORMATS[number];
 export type StatePatchFormat = typeof STATE_PATCH_FORMATS[number];
@@ -129,7 +131,11 @@ export type AgentUXUsage = {
   inputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
+  cachedInputTokens?: number;
   totalTokens?: number;
+  cost?: number;
+  currency?: string;
+  webSearchRequests?: number;
 };
 
 export type AgentUXPayloadMetadata = {
@@ -196,6 +202,7 @@ export type ReasoningStatusPayload = AgentUXPayloadWithMetadata & {
 export type ReasoningSummaryPayload = AgentUXPayloadWithMetadata & {
   reasoningId: string;
   summary: string;
+  kind?: ReasoningSummaryKind;
   format?: TextFormat;
 };
 

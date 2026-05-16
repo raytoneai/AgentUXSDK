@@ -1,3 +1,10 @@
+import {
+  assertReasoningRequestPolicySupported,
+  type ReasoningAdapterOptions,
+  type ReasoningCapability,
+  type ReasoningRequestPolicy,
+} from "@agent-ux/adapters-core";
+
 export const DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4-flash";
 
 export type OpenRouterChatMessage =
@@ -73,8 +80,26 @@ export const DEMO_OPENROUTER_TOOL_CHOICE: OpenRouterToolChoice = {
 
 export type OpenRouterUsage = {
   prompt_tokens?: number;
+  prompt_tokens_details?: {
+    cached_tokens?: number;
+    [key: string]: unknown;
+  };
   completion_tokens?: number;
+  completion_tokens_details?: {
+    reasoning_tokens?: number;
+    [key: string]: unknown;
+  };
   total_tokens?: number;
+  cost?: number | string;
+  cost_details?: {
+    currency?: string;
+    [key: string]: unknown;
+  };
+  server_tool_use?: {
+    web_search_requests?: number;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
 };
 
 export type OpenRouterStreamError = {
@@ -86,9 +111,14 @@ export type OpenRouterStreamError = {
 export type OpenRouterChatCompletionChunk = {
   id?: string;
   model?: string;
+  provider?: string;
+  system_fingerprint?: string;
+  service_tier?: string;
   choices?: Array<{
     index?: number;
     finish_reason?: string | null;
+    native_finish_reason?: string | null;
+    logprobs?: unknown;
     delta?: {
       role?: string;
       content?: string;
@@ -101,8 +131,13 @@ export type OpenRouterChatCompletionChunk = {
           arguments?: string;
         };
       }>;
-      reasoning?: unknown;
-      reasoning_details?: unknown;
+      reasoning?: string;
+      reasoning_details?: OpenRouterReasoningDetail[] | OpenRouterReasoningDetail | unknown;
+      annotations?: unknown;
+      images?: unknown;
+      refusal?: string | null;
+      audio?: unknown;
+      logprobs?: unknown;
       [key: string]: unknown;
     };
   }>;
@@ -110,7 +145,20 @@ export type OpenRouterChatCompletionChunk = {
   error?: OpenRouterStreamError;
 };
 
-export type OpenRouterChatStreamOptions = {
+export type OpenRouterReasoningDetail = {
+  type?: string;
+  text?: string;
+  summary?: string;
+  data?: unknown;
+  [key: string]: unknown;
+};
+
+export const openRouterReasoningCapability = {
+  emits: "raw",
+  control: "effort-and-budget",
+} satisfies ReasoningCapability;
+
+export type OpenRouterChatStreamOptions = ReasoningAdapterOptions & {
   apiKey: string;
   model: string;
   messages: OpenRouterChatMessage[];
@@ -164,6 +212,7 @@ export async function* streamOpenRouterChatCompletions(
     body.tools = options.tools;
     body.tool_choice = options.toolChoice ?? "auto";
   }
+  applyOpenRouterReasoningOptions(body, options);
 
   const response = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
@@ -316,4 +365,50 @@ function parseOpenRouterSSEData(data: string): {
 
 function stripCarriageReturn(line: string): string {
   return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
+
+function applyOpenRouterReasoningOptions(
+  body: Record<string, unknown>,
+  options: ReasoningAdapterOptions,
+): void {
+  assertReasoningRequestPolicySupported(options.reasoning, openRouterReasoningCapability);
+
+  const reasoning: Record<string, unknown> = {};
+  const policy = options.reasoning;
+
+  if (policy?.mode === "off") {
+    reasoning.enabled = false;
+  } else if (policy?.mode === "effort") {
+    reasoning.effort = openRouterEffort(policy.effort);
+  } else if (policy?.mode === "budget") {
+    reasoning.max_tokens = policy.budget.maxReasoningTokens;
+    if (policy.budget.reserveOutputTokens !== undefined) {
+      reasoning.reserve_output_tokens = policy.budget.reserveOutputTokens;
+    }
+  }
+
+  if (options.excludeReasoning) {
+    reasoning.exclude = true;
+  }
+
+  if (Object.keys(reasoning).length > 0) {
+    body.reasoning = reasoning;
+  }
+}
+
+function openRouterEffort(
+  effort: Extract<ReasoningRequestPolicy, { mode: "effort" }>["effort"],
+): string {
+  if (typeof effort === "string") {
+    return effort;
+  }
+
+  if (effort.provider !== "openrouter") {
+    throw new OpenRouterRequestError(
+      `Reasoning effort override for provider ${effort.provider} cannot be sent to OpenRouter.`,
+      { code: "UNSUPPORTED_REASONING_EFFORT_PROVIDER", retryable: false },
+    );
+  }
+
+  return effort.value;
 }

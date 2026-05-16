@@ -187,7 +187,11 @@ export type RunFinishedEvent = AgentUXEventBase<"run.finished", {
     inputTokens?: number;
     outputTokens?: number;
     reasoningTokens?: number;
+    cachedInputTokens?: number;
     totalTokens?: number;
+    cost?: number;
+    currency?: string;
+    webSearchRequests?: number;
   };
   metadata?: AgentUXPayloadMetadata;
 }>;
@@ -256,6 +260,7 @@ export type ReasoningStatusEvent = AgentUXEventBase<"reasoning.status", {
 export type ReasoningSummaryEvent = AgentUXEventBase<"reasoning.summary", {
   reasoningId: string;
   summary: string;
+  kind?: "summary" | "raw" | "encrypted";
   format?: "plain" | "markdown";
 }>;
 
@@ -264,6 +269,8 @@ export type ReasoningFinishedEvent = AgentUXEventBase<"reasoning.finished", {
   collapsedByDefault?: boolean;
 }>;
 ```
+
+`kind = "summary"` 表示 provider 明确给出的可公开摘要。`kind = "raw"` 或 `"encrypted"` 不应在普通 user / summary UI 中展示；只有显式 debug policy 才可以暴露 raw 内容。没有 `kind` 的历史事件按 `"summary"` 处理。
 
 ## Tool call events
 

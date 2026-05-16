@@ -15,11 +15,15 @@ Current completion framing:
 
 Completed:
 
-- The repo is complete through M22.
+- The repo is complete through M23.
 - Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
 - The nine real SDK packages are release-shaped for `0.1.0`: package exports point to `dist`, build emits ESM JavaScript plus declarations, public publish metadata is present, and pack/publish dry-runs target only the real SDK packages.
 - `@agent-ux/transport-sse` now supports EventSource-compatible GET resume metadata, browser `message` payload ingestion, reconnect callbacks, gap buffering/recovery, transport-stall reconnect, and bounded reconnect attempts.
 - `@agent-ux/react` proves a hooks-only React wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
+- `examples/openrouter-webui` now maps OpenRouter Chat Completions reasoning fields into canonical `reasoning.*` events without leaking raw/encrypted reasoning, plumbs OpenRouter usage extras and provider finish metadata, and defends empty `finish_reason=length` as `MODEL_OUTPUT_TRUNCATED`.
+- `@agent-ux/adapters-core` now exposes `ReasoningRequestPolicy`, `ReasoningAdapterOptions`, structured `ReasoningCapability`, and capability-policy validation helpers; the OpenRouter example maps reasoning effort/budget/exclude request policy into the OpenRouter request body.
+- `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core` now preserve reasoning summary kind and keep raw/encrypted reasoning hidden unless debug rendering is explicitly requested.
+- `examples/openrouter-webui` and `examples/openrouter-react` expose minimal reasoning request controls for auto/off/effort/budget modes and excluding provider reasoning from responses.
 - Sanitized live Anthropic Messages fixtures now cover text streaming, tool use, bad model, malformed request, and bad auth paths; the live bad-auth shape is covered by regression tests.
 - Sanitized live Gemini GenerateContent fixtures now cover text streaming, function call, bad model, malformed request, and bad auth paths; regressions cover cumulative usage metadata, no-id function calls, Google status/reason error mapping, and invalid API key details.
 - `examples/openrouter-webui` proves a real OpenRouter/OpenAI-compatible path plus local demo paths for tool approval, UI artifacts, and capabilities.
@@ -32,11 +36,9 @@ Completed:
 
 Not completed:
 
-- OpenRouter Chat Completions reasoning fields (`delta.reasoning`, `delta.reasoning_details`) are dropped by the example adapter. Canonical `reasoning.*` events never fire for OpenRouter runs. Empirically verified across 8 thinking models. See M23 Plan at bottom.
-- OpenRouter usage extras: `completion_tokens_details.reasoning_tokens`, `prompt_tokens_details.cached_tokens`, `cost / cost_details`, `server_tool_use.web_search_requests` are received but not surfaced in `run.finished`.
-- OpenRouter `finish_reason=length` and `finish_reason=content_filter` are not handled defensively — the example currently emits `run.finished` as success even when output was truncated or filtered.
-- `ReasoningRequestPolicy` (request-side control over thinking budget/effort) — design settled, not implemented.
-- Adapter reasoning capability declaration (`reasoning: { emits, control }`) — design settled, not implemented.
+- OpenRouter `finish_reason=content_filter` is not handled defensively yet.
+- OpenRouter annotations, images, audio, logprobs, and native multimodal output fields are typed as provider fields but not mapped into canonical protocol families.
+- Packaged OpenAI/Anthropic/Gemini adapters declare reasoning capabilities, but request-side `ReasoningRequestPolicy` mapping is only implemented in the OpenRouter example request owner.
 - Vue/Svelte wrapper proof for `render-core`.
 - Full markdown rendering.
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
@@ -55,10 +57,8 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Implement M23: wire OpenRouter Chat Completions reasoning into canonical reasoning.* events,
-plumb missing OpenRouter fields (reasoning_tokens, cost, cached tokens, finish_reason=length
-defense), and add request-side ReasoningRequestPolicy + adapter capability declaration. Full
-plan and decisions at the bottom of this file. Vue/Svelte wrapper proof bumped to M24+.
+Implement M24: add a Vue or Svelte wrapper proof over runtime/render-core, keeping it
+headless and transport/provider independent. Do not add a component library.
 ```
 
 ## Completed Milestones
@@ -84,6 +84,7 @@ plan and decisions at the bottom of this file. Vue/Svelte wrapper proof bumped t
 - M20 redesigned the SSE client reconnect path around browser EventSource/GET constraints, added headerless resume metadata, EventSource message ingestion, gap buffering/recovery from the last contiguous seq, transport-stall reconnect, and bounded reconnect attempts.
 - M21 prepared the real SDK packages for a `0.1.0` npm release by adding dist builds, public package metadata, dist exports, release metadata tests, root README quick-start docs, and pack/publish dry-run scripts while keeping the LangChain placeholder private.
 - M22 added `examples/openrouter-react`, a Vite + React app that consumes `@agent-ux/react`, reuses the existing OpenRouter/OpenAI-compatible canonical SSE server path, and has browser fixture coverage for React hook rendering of streamed canonical events.
+- M23 added OpenRouter reasoning event mapping, OpenRouter usage/provider metadata field coverage, empty length-finish defense, reasoning request policy types and OpenRouter request mapping, structured adapter reasoning capability declarations, and render-core raw/encrypted reasoning display safeguards.
 
 Latest full verification:
 
@@ -96,10 +97,10 @@ Result:
 ```txt
 typecheck passed
 19 test files passed
-188 tests passed
+198 tests passed
 ```
 
-Latest live OpenRouter smoke:
+Latest live OpenRouter smoke before M23:
 
 ```txt
 examples/openrouter-react local /api/runs
@@ -114,11 +115,11 @@ assistant text: Agent UX live smoke ok
 
 Core packages:
 
-- `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures.
+- `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures, reasoning summary kind, and extended usage metadata.
 - `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, writer helpers, client helper, EventSource-compatible GET resume metadata, browser message ingestion, seq gap buffering/recovery, transport/model stall detection, transport-stall reconnect, bounded reconnect attempts, and user-wait-aware model stall pausing for approval/capability attach states.
 - `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state.
-- `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection.
-- `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization.
+- `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection, and reasoning display policy that hides raw/encrypted summaries outside debug mode.
+- `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization, reasoning request policy types, and structured reasoning capability declarations.
 - `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, including OpenAI-compatible proxy error wrapper normalization.
 - `@agent-ux/adapters-anthropic`: Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, live bad-auth normalization, usage metadata, and raw/private reasoning-like field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/adapters-gemini`: GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, live Google status/reason error mapping, cumulative usage metadata, stable seq generation, and unknown/private provider field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
@@ -141,6 +142,7 @@ Example:
 - Browser calls only local `/api/runs`.
 - Server reads `OPENROUTER_API_KEY`; the key is ignored by Git and never sent to the browser. Reused examples can set `AGENT_UX_OPENROUTER_ENV_PATH` to point the shared server at their own `.env`.
 - OpenRouter Chat Completions SSE is parsed locally, normalized through adapter-core, streamed as canonical SSE, dispatched into runtime, and rendered through render-core.
+- OpenRouter Chat Completions reasoning fields are normalized to safe canonical `reasoning.*` lifecycle events; raw and encrypted provider reasoning details are never serialized into default user-visible state.
 - The local demo tool approval path now sends the tool result back to OpenRouter and streams the final assistant answer.
 - The example test suite drives the demo tool UI through browser-level approval and verifies the final continuation answer renders.
 - The example test suite drives the capability tray UI through browser-level attach and verifies the final attached/detached state plus correlation metadata.
@@ -248,6 +250,7 @@ Do not treat these as implemented:
 - License metadata, repository metadata, package-level README strategy, publish docs, per-package changelog strategy, provenance/signing, and CI release automation.
 - Dual ESM/CJS build. Release packages are ESM-only.
 - Written pre-1.0 semver/deprecation policy.
+- OpenRouter `finish_reason=content_filter` defensive terminal handling.
 - Production observability hooks for structured errors, metrics, or tracing.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
@@ -355,6 +358,8 @@ tool.call.awaiting_approval
 The example-local tool registry and tool-result continuation still fit only as example implementation details after the P0 protocol shape is in place. Do not promote them into reusable runtime APIs until another harness/provider proves the abstraction.
 
 ## M23 Plan — OpenRouter Reasoning + Field Coverage
+
+Status: implemented in M23. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the M24 recommendation near the top of this file.
 
 Codex consult session: `019e301c-b146-7b53-8369-b08ad119a0a6` (saved at `.context/codex-session-id`; resume with `/codex` if more questions come up).
 
@@ -488,9 +493,6 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 - Reusable tool registry / runtime APIs.
 - Vue/Svelte wrapper proof (bumped to M24+).
 
-### How to resume
+### Historical resume note
 
-1. Read this section (M23 Plan).
-2. `git status` — current branch is `main`. M22 changes are still uncommitted (Changelog/handover/tsconfig/openrouter-webui/openrouter-react). Decide whether to commit M22 first or carry it into M23.
-3. Start P0 by reading `examples/openrouter-webui/server/agentux-stream.ts:87-142` (the chunk normalization loop) and `packages/protocol/src/events.ts:128-133` (AgentUXUsage). Those are the two surfaces M23 P0 touches.
-4. Resume Codex thread for follow-up questions: `/codex` (will offer to continue session `019e301c-b146-7b53-8369-b08ad119a0a6`).
+M23 has been implemented and verified with `npm run check`. Do not resume by starting P0 again; use the recommended M24 goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.

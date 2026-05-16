@@ -374,6 +374,60 @@ describe("Agent UX render-core view model", () => {
     });
   });
 
+  it("hides raw and encrypted reasoning summaries unless debug policy is explicit", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningStatus(meta(2), {
+        reasoningId: "rsn_raw",
+        status: "thinking",
+        label: "Reasoning",
+      }),
+      agentUXEventBuilders.reasoningSummary(meta(3), {
+        reasoningId: "rsn_raw",
+        summary: "private raw chain of thought",
+        kind: "raw",
+      }),
+      agentUXEventBuilders.reasoningStatus(meta(4), {
+        reasoningId: "rsn_public",
+        status: "thinking",
+        label: "Reasoning",
+      }),
+      agentUXEventBuilders.reasoningSummary(meta(5), {
+        reasoningId: "rsn_public",
+        summary: "Public reasoning summary.",
+        kind: "summary",
+      }),
+    ]);
+
+    const summaryItems = createAgentUXViewModel(state, {
+      policy: { reasoning: { show: "summary" } },
+    }).timeline.filter((item) => item.kind === "reasoning");
+    const debugItems = createAgentUXViewModel(state, {
+      policy: { reasoning: { show: "debug" } },
+    }).timeline.filter((item) => item.kind === "reasoning");
+
+    expect(summaryItems).toEqual([
+      expect.objectContaining({
+        id: "rsn_raw",
+        summary: undefined,
+      }),
+      expect.objectContaining({
+        id: "rsn_public",
+        summary: "Public reasoning summary.",
+      }),
+    ]);
+    expect(debugItems).toEqual([
+      expect.objectContaining({
+        id: "rsn_raw",
+        summary: "private raw chain of thought",
+      }),
+      expect.objectContaining({
+        id: "rsn_public",
+        summary: "Public reasoning summary.",
+      }),
+    ]);
+  });
+
   it("does not synthesize stalled status without runtime state support", () => {
     const state = replayAgentUXEvents([agentUXEventBuilders.runStarted(meta(1), {})]);
 

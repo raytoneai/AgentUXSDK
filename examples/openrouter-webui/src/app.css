@@ -29,6 +29,7 @@ body {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
 }
@@ -115,7 +116,8 @@ label {
 }
 
 textarea,
-input {
+input,
+select {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -131,7 +133,8 @@ textarea {
   line-height: 1.5;
 }
 
-input {
+input,
+select {
   height: 42px;
   padding: 0 12px;
 }
@@ -153,9 +156,24 @@ input[type="checkbox"] {
 }
 
 textarea:focus,
-input:focus {
+input:focus,
+select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+.reasoning-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 0.6fr);
+  gap: 8px 10px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.reasoning-controls .toggle-row {
+  grid-column: 1 / -1;
 }
 
 .button-row {

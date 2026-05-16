@@ -11,6 +11,7 @@ import {
 const defaultPrompt =
   "Explain how Agent UX canonical events protect React UI code from provider stream churn.";
 const defaultModel = "deepseek/deepseek-v4-flash";
+type ReasoningMode = "auto" | "off" | "low" | "medium" | "high" | "budget";
 
 export function OpenRouterReactApp() {
   const runtime = useAgentUXRuntime();
@@ -23,6 +24,9 @@ export function OpenRouterReactApp() {
   const abortControllerRef = useRef<AbortController | undefined>(undefined);
   const [prompt, setPrompt] = useState(defaultPrompt);
   const [model, setModel] = useState(defaultModel);
+  const [reasoningMode, setReasoningMode] = useState<ReasoningMode>("auto");
+  const [reasoningBudget, setReasoningBudget] = useState(512);
+  const [excludeReasoning, setExcludeReasoning] = useState(false);
   const [events, setEvents] = useState<AgentUXEvent[]>([]);
   const [connection, setConnection] = useState<AgentUXConnectionState | undefined>();
   const [transportError, setTransportError] = useState<AgentUXTransportError | undefined>();
@@ -98,6 +102,8 @@ export function OpenRouterReactApp() {
           : {
             prompt,
             model,
+            reasoning: readReasoningRequestPolicy(),
+            excludeReasoning: readExcludeReasoning(),
           }),
         signal: abortController.signal,
       });
@@ -188,6 +194,46 @@ export function OpenRouterReactApp() {
             onChange={(event) => setModel(event.currentTarget.value)}
           />
 
+          <fieldset className="reasoning-controls">
+            <label htmlFor="reasoning-mode-input">Reasoning</label>
+            <select
+              id="reasoning-mode-input"
+              defaultValue={reasoningMode}
+              onChange={(event) => setReasoningMode(event.currentTarget.value as ReasoningMode)}
+            >
+              <option value="auto">Auto</option>
+              <option value="off">Off</option>
+              <option value="low">Fast</option>
+              <option value="medium">Balanced</option>
+              <option value="high">Deep</option>
+              <option value="budget">Budget</option>
+            </select>
+
+            <label htmlFor="reasoning-budget-input">Budget</label>
+            <input
+              id="reasoning-budget-input"
+              type="number"
+              min={1}
+              step={1}
+              defaultValue={reasoningBudget}
+              disabled={reasoningMode !== "budget"}
+              onChange={(event) => setReasoningBudget(positiveIntegerValue(
+                event.currentTarget.value,
+                512,
+              ))}
+            />
+
+            <label className="toggle-row">
+              <input
+                id="exclude-reasoning-input"
+                type="checkbox"
+                defaultChecked={excludeReasoning}
+                onChange={(event) => setExcludeReasoning(event.currentTarget.checked)}
+              />
+              <span>Exclude reasoning</span>
+            </label>
+          </fieldset>
+
           <div className="button-row">
             <button id="run-button" type="submit" disabled={running}>Run</button>
             <button id="stop-button" type="button" disabled={!running} onClick={stopRun}>Stop</button>
@@ -250,6 +296,49 @@ export function OpenRouterReactApp() {
       </aside>
     </main>
   );
+}
+
+function readReasoningRequestPolicy():
+  | { mode: "auto" }
+  | { mode: "off" }
+  | { mode: "effort"; effort: "low" | "medium" | "high" }
+  | { mode: "budget"; budget: { maxReasoningTokens: number } } {
+  const mode = reasoningModeValue(document.querySelector("#reasoning-mode-input"));
+  const budget = positiveIntegerValue(
+    document.querySelector<HTMLInputElement>("#reasoning-budget-input")?.value ?? "",
+    512,
+  );
+
+  switch (mode) {
+    case "off":
+      return { mode: "off" };
+    case "low":
+    case "medium":
+    case "high":
+      return { mode: "effort", effort: mode };
+    case "budget":
+      return { mode: "budget", budget: { maxReasoningTokens: budget } };
+    case "auto":
+    default:
+      return { mode: "auto" };
+  }
+}
+
+function readExcludeReasoning(): boolean {
+  return document.querySelector<HTMLInputElement>("#exclude-reasoning-input")?.checked === true;
+}
+
+function reasoningModeValue(element: Element | null): ReasoningMode {
+  const value = element instanceof HTMLSelectElement ? element.value : "auto";
+  return value === "off" || value === "low" || value === "medium" ||
+    value === "high" || value === "budget"
+    ? value
+    : "auto";
+}
+
+function positiveIntegerValue(value: string, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function renderTimeline(timeline: ReturnType<typeof useAgentUXViewModel>["timeline"]) {

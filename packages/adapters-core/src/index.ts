@@ -34,12 +34,35 @@ export type AgentUXAdapterContext = {
   visibilityPolicy?: AgentUXVisibilityPolicy;
 };
 
+export type ReasoningRequestPolicy =
+  | { mode: "off" }
+  | {
+      mode: "effort";
+      effort: "minimal" | "low" | "medium" | "high" | { provider: string; value: string };
+    }
+  | {
+      mode: "budget";
+      budget: { maxReasoningTokens: number; reserveOutputTokens?: number };
+    }
+  | { mode: "auto" };
+
+export type ReasoningAdapterOptions = {
+  reasoning?: ReasoningRequestPolicy;
+  excludeReasoning?: boolean;
+};
+
+export type ReasoningCapability = {
+  emits: "none" | "status" | "summary" | "raw" | "encrypted";
+  control: "none" | "effort" | "budget" | "effort-and-budget";
+};
+
 export type AgentUXAdapterCapabilities = {
   textStreaming: boolean;
   toolCallStreaming: boolean;
   reasoningSummary: boolean;
   rawReasoning: boolean;
   encryptedReasoning: boolean;
+  reasoning: ReasoningCapability;
   parallelToolCalls: boolean;
   structuredOutput: boolean;
   vision: boolean;
@@ -52,6 +75,7 @@ export const emptyAgentUXAdapterCapabilities: AgentUXAdapterCapabilities = {
   reasoningSummary: false,
   rawReasoning: false,
   encryptedReasoning: false,
+  reasoning: { emits: "none", control: "none" },
   parallelToolCalls: false,
   structuredOutput: false,
   vision: false,
@@ -145,10 +169,46 @@ export type NormalizeAgentUXAdapterErrorOptions = {
   raw?: unknown;
 };
 
+export class AgentUXReasoningPolicyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AgentUXReasoningPolicyError";
+  }
+}
+
 const AGENT_UX_EVENT_TYPE_SET = new Set<string>(AGENT_UX_EVENT_TYPES);
 
 export function defineAgentUXAdapter<TInput>(adapter: AgentUXAdapter<TInput>): AgentUXAdapter<TInput> {
   return adapter;
+}
+
+export function isReasoningRequestPolicySupported(
+  policy: ReasoningRequestPolicy | undefined,
+  capability: ReasoningCapability,
+): boolean {
+  if (!policy || policy.mode === "auto" || policy.mode === "off") {
+    return true;
+  }
+
+  if (policy.mode === "effort") {
+    return capability.control === "effort" || capability.control === "effort-and-budget";
+  }
+
+  return capability.control === "budget" || capability.control === "effort-and-budget";
+}
+
+export function assertReasoningRequestPolicySupported(
+  policy: ReasoningRequestPolicy | undefined,
+  capability: ReasoningCapability,
+): void {
+  if (isReasoningRequestPolicySupported(policy, capability)) {
+    return;
+  }
+
+  const requested = policy?.mode === "budget" ? "budget" : "effort";
+  throw new AgentUXReasoningPolicyError(
+    `Adapter does not support ${requested} reasoning control.`,
+  );
 }
 
 export async function* normalizeAgentUXAdapterInput<T>(
@@ -448,7 +508,11 @@ export function usageFromTokenCounts(input: {
   inputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
+  cachedInputTokens?: number;
   totalTokens?: number;
+  cost?: number;
+  currency?: string;
+  webSearchRequests?: number;
 }): AgentUXUsage {
   const usage: AgentUXUsage = {};
 
@@ -461,8 +525,20 @@ export function usageFromTokenCounts(input: {
   if (input.reasoningTokens !== undefined) {
     usage.reasoningTokens = input.reasoningTokens;
   }
+  if (input.cachedInputTokens !== undefined) {
+    usage.cachedInputTokens = input.cachedInputTokens;
+  }
   if (input.totalTokens !== undefined) {
     usage.totalTokens = input.totalTokens;
+  }
+  if (input.cost !== undefined) {
+    usage.cost = input.cost;
+  }
+  if (input.currency !== undefined) {
+    usage.currency = input.currency;
+  }
+  if (input.webSearchRequests !== undefined) {
+    usage.webSearchRequests = input.webSearchRequests;
   }
 
   return usage;

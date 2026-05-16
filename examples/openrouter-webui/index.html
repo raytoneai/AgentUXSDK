@@ -23,6 +23,26 @@
           <label for="model-input">Model</label>
           <input id="model-input" value="deepseek/deepseek-v4-flash" autocomplete="off" />
 
+          <fieldset class="reasoning-controls">
+            <label for="reasoning-mode-input">Reasoning</label>
+            <select id="reasoning-mode-input">
+              <option value="auto">Auto</option>
+              <option value="off">Off</option>
+              <option value="low">Fast</option>
+              <option value="medium">Balanced</option>
+              <option value="high">Deep</option>
+              <option value="budget">Budget</option>
+            </select>
+
+            <label for="reasoning-budget-input">Budget</label>
+            <input id="reasoning-budget-input" type="number" min="1" step="1" value="512" disabled />
+
+            <label class="toggle-row">
+              <input id="exclude-reasoning-input" type="checkbox" />
+              <span>Exclude reasoning</span>
+            </label>
+          </fieldset>
+
           <label class="toggle-row">
             <input id="demo-tool-input" type="checkbox" />
             <span>Demo tool</span>

@@ -13,6 +13,8 @@ import {
   normalizeAgentUXAdapterError,
   normalizeAgentUXAdapterInput,
   parseBufferedToolCallArgs,
+  assertReasoningRequestPolicySupported,
+  isReasoningRequestPolicySupported,
   usageFromTokenCounts,
   type AgentUXAdapter,
   type AgentUXAdapterCapabilities,
@@ -36,6 +38,7 @@ const capabilities: AgentUXAdapterCapabilities = {
   reasoningSummary: false,
   rawReasoning: false,
   encryptedReasoning: false,
+  reasoning: { emits: "none", control: "none" },
   parallelToolCalls: false,
   structuredOutput: false,
   vision: false,
@@ -148,6 +151,26 @@ describe("adapter core", () => {
   it("defines provider-neutral adapters with declared capabilities", () => {
     expect(mockAdapter.name).toBe("mock-adapter-core");
     expect(mockAdapter.capabilities).toEqual(capabilities);
+  });
+
+  it("validates reasoning request policies against adapter capabilities", () => {
+    const effortOnly = { emits: "raw", control: "effort" } as const;
+    const budgetOnly = { emits: "raw", control: "budget" } as const;
+
+    expect(isReasoningRequestPolicySupported({ mode: "auto" }, capabilities.reasoning)).toBe(true);
+    expect(isReasoningRequestPolicySupported({ mode: "off" }, capabilities.reasoning)).toBe(true);
+    expect(isReasoningRequestPolicySupported({ mode: "effort", effort: "high" }, effortOnly))
+      .toBe(true);
+    expect(isReasoningRequestPolicySupported({
+      mode: "budget",
+      budget: { maxReasoningTokens: 512 },
+    }, effortOnly)).toBe(false);
+    expect(isReasoningRequestPolicySupported({ mode: "effort", effort: "medium" }, budgetOnly))
+      .toBe(false);
+    expect(() => assertReasoningRequestPolicySupported({
+      mode: "budget",
+      budget: { maxReasoningTokens: 512 },
+    }, effortOnly)).toThrow(/does not support budget reasoning control/);
   });
 
   it("normalizes recorded mock chunks into canonical Agent UX events", async () => {

@@ -8,6 +8,7 @@ import {
   normalizeAgentUXAdapterChunks,
   type AgentUXAdapterContext,
   type AgentUXNormalizedAdapterChunk,
+  type ReasoningRequestPolicy,
 } from "@agent-ux/adapters-core";
 import {
   agentUXEventBuilders,
@@ -54,6 +55,8 @@ export type RunRequestBody = {
   demoTool?: unknown;
   demoArtifact?: unknown;
   demoCapability?: unknown;
+  reasoning?: unknown;
+  excludeReasoning?: unknown;
 };
 
 export type OpenRouterExampleEnv = {
@@ -61,6 +64,8 @@ export type OpenRouterExampleEnv = {
   model: string;
   referer?: string;
   appTitle?: string;
+  reasoning?: ReasoningRequestPolicy;
+  excludeReasoning?: boolean;
 };
 
 type RunSubscriber = {
@@ -89,6 +94,8 @@ type OpenRouterContinuationConfig = {
   messages: OpenRouterChatMessage[];
   referer?: string;
   appTitle?: string;
+  reasoning?: ReasoningRequestPolicy;
+  excludeReasoning?: boolean;
 };
 
 type PendingToolApproval = {
@@ -200,6 +207,8 @@ export async function handleApiRequest(
   const demoTool = booleanValue(body.demoTool);
   const demoArtifact = booleanValue(body.demoArtifact);
   const demoCapability = booleanValue(body.demoCapability);
+  const reasoning = reasoningRequestPolicyValue(body.reasoning);
+  const excludeReasoning = booleanValue(body.excludeReasoning);
 
   if (requestedRunId && !prompt) {
     const session = sessions.get(requestedRunId);
@@ -242,6 +251,8 @@ export async function handleApiRequest(
     appTitle: env.appTitle,
     messages: [{ role: "user", content: prompt }],
     demoTool,
+    reasoning,
+    excludeReasoning,
   });
 
   return true;
@@ -387,6 +398,8 @@ function startOpenRouterRun(
     referer?: string;
     appTitle?: string;
     demoTool?: boolean;
+    reasoning?: ReasoningRequestPolicy;
+    excludeReasoning?: boolean;
   },
 ): void {
   if (session.started) {
@@ -399,6 +412,8 @@ function startOpenRouterRun(
     messages: options.messages,
     referer: options.referer,
     appTitle: options.appTitle,
+    reasoning: options.reasoning,
+    excludeReasoning: options.excludeReasoning,
   };
 
   void (async () => {
@@ -421,6 +436,8 @@ function startOpenRouterRun(
           signal: abortController?.signal,
           tools: options.demoTool ? DEMO_OPENROUTER_TOOLS : undefined,
           toolChoice: options.demoTool ? DEMO_OPENROUTER_TOOL_CHOICE : undefined,
+          reasoning: options.reasoning,
+          excludeReasoning: options.excludeReasoning,
         }),
         context,
         { model: options.model, executeDemoTools: false },
@@ -786,6 +803,8 @@ function startOpenRouterToolContinuation(
           referer: config.referer,
           appTitle: config.appTitle,
           signal: abortController.signal,
+          reasoning: config.reasoning,
+          excludeReasoning: config.excludeReasoning,
         }),
         { model: config.model },
       ));
@@ -1150,6 +1169,50 @@ function stringValue(value: unknown): string | undefined {
 
 function booleanValue(value: unknown): boolean {
   return value === true || value === "true";
+}
+
+function reasoningRequestPolicyValue(value: unknown): ReasoningRequestPolicy | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  switch (value.mode) {
+    case "off":
+      return { mode: "off" };
+    case "auto":
+      return { mode: "auto" };
+    case "effort": {
+      if (value.effort === "minimal" || value.effort === "low" ||
+        value.effort === "medium" || value.effort === "high") {
+        return { mode: "effort", effort: value.effort };
+      }
+      if (
+        isRecord(value.effort) &&
+        typeof value.effort.provider === "string" &&
+        typeof value.effort.value === "string"
+      ) {
+        return {
+          mode: "effort",
+          effort: { provider: value.effort.provider, value: value.effort.value },
+        };
+      }
+      return undefined;
+    }
+    case "budget": {
+      if (!isRecord(value.budget) || typeof value.budget.maxReasoningTokens !== "number") {
+        return undefined;
+      }
+      const budget: Extract<ReasoningRequestPolicy, { mode: "budget" }>["budget"] = {
+        maxReasoningTokens: value.budget.maxReasoningTokens,
+      };
+      if (typeof value.budget.reserveOutputTokens === "number") {
+        budget.reserveOutputTokens = value.budget.reserveOutputTokens;
+      }
+      return { mode: "budget", budget };
+    }
+    default:
+      return undefined;
+  }
 }
 
 function optionalEnv(value: string | undefined): string | undefined {

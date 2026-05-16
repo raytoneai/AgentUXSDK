@@ -83,7 +83,16 @@ describe("openrouter-react example", () => {
         (() => {
           const prompt = document.querySelector("#prompt-input");
           const model = document.querySelector("#model-input");
-          if (!(prompt instanceof HTMLTextAreaElement) || !(model instanceof HTMLInputElement)) {
+          const reasoning = document.querySelector("#reasoning-mode-input");
+          const budget = document.querySelector("#reasoning-budget-input");
+          const exclude = document.querySelector("#exclude-reasoning-input");
+          if (
+            !(prompt instanceof HTMLTextAreaElement) ||
+            !(model instanceof HTMLInputElement) ||
+            !(reasoning instanceof HTMLSelectElement) ||
+            !(budget instanceof HTMLInputElement) ||
+            !(exclude instanceof HTMLInputElement)
+          ) {
             throw new Error("React OpenRouter form controls were not found.");
           }
           const textareaSetter = Object.getOwnPropertyDescriptor(
@@ -94,13 +103,37 @@ describe("openrouter-react example", () => {
             HTMLInputElement.prototype,
             "value",
           ).set;
+          const selectSetter = Object.getOwnPropertyDescriptor(
+            HTMLSelectElement.prototype,
+            "value",
+          ).set;
+          const checkedSetter = Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "checked",
+          ).set;
           textareaSetter.call(prompt, "Say hello from the React example");
           inputSetter.call(model, ${JSON.stringify(DEFAULT_OPENROUTER_MODEL)});
+          selectSetter.call(reasoning, "budget");
+          inputSetter.call(budget, "256");
+          checkedSetter.call(exclude, true);
           prompt.dispatchEvent(new Event("input", { bubbles: true }));
           model.dispatchEvent(new Event("input", { bubbles: true }));
-          document.querySelector("#run-form").requestSubmit();
+          reasoning.dispatchEvent(new Event("change", { bubbles: true }));
+          budget.dispatchEvent(new Event("input", { bubbles: true }));
+          exclude.dispatchEvent(new Event("change", { bubbles: true }));
         })()
       `);
+      await browser.waitForExpression(`
+        (() => {
+          const reasoning = document.querySelector("#reasoning-mode-input");
+          const budget = document.querySelector("#reasoning-budget-input");
+          const exclude = document.querySelector("#exclude-reasoning-input");
+          return reasoning?.value === "budget" &&
+            budget?.value === "256" &&
+            exclude?.checked === true;
+        })()
+      `);
+      await browser.evaluate(`document.querySelector("#run-form").requestSubmit()`);
 
       const finalState = await browser.waitForExpression<{
         runStatus: string | null;
@@ -130,18 +163,25 @@ describe("openrouter-react example", () => {
         messages: [{ role: "user", content: "Say hello from the React example" }],
         stream: true,
         stream_options: { include_usage: true },
+        reasoning: {
+          max_tokens: 256,
+          exclude: true,
+        },
       });
 
       const loggedEvents = eventsFromBrowserEventLog(finalState.eventLog);
       expect(loggedEvents.map((event) => event.type)).toEqual([
         "run.started",
+        "reasoning.status",
         "text.started",
         "text.delta",
         "text.delta",
+        "reasoning.finished",
         "text.finished",
         "run.finished",
       ]);
-      expect(loggedEvents.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(loggedEvents.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(finalState.eventLog).not.toContain("hidden reasoning");
     } finally {
       await browser?.close();
       await server?.close();

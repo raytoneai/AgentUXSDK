@@ -4,6 +4,7 @@ import {
   type AgentUXEvent,
   type AgentUXEventType,
   type AgentUXPayloadMetadata,
+  type ReasoningSummaryKind,
   type AgentUXUsage,
   type AgentUXValidationIssue,
   type AgentUXVisibility,
@@ -119,6 +120,7 @@ export type AgentUXReasoningState = {
   status: "thinking" | "planning" | "checking" | "using_tools" | "summarizing" | "done";
   label?: string;
   summary?: string;
+  summaryKind?: ReasoningSummaryKind;
   collapsed: boolean;
   startedAt: number;
   updatedAt: number;
@@ -806,6 +808,7 @@ function upsertReasoningStatus(
     status: event.payload.status,
     label: event.payload.label ?? existing?.label,
     summary: existing?.summary,
+    summaryKind: existing?.summaryKind,
     collapsed: event.payload.status === "done" ? (existing?.collapsed ?? true) : false,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,
@@ -830,6 +833,7 @@ function upsertReasoningSummary(
     status: existing?.status ?? "thinking",
     label: existing?.label,
     summary: event.payload.summary,
+    summaryKind: event.payload.kind ?? "summary",
     collapsed: existing?.collapsed ?? false,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,
@@ -855,6 +859,7 @@ function upsertReasoningFinished(
     status: "done",
     label: existing?.label,
     summary: existing?.summary,
+    summaryKind: existing?.summaryKind,
     collapsed: event.payload.collapsedByDefault ?? policy.collapseReasoningAfterFinish,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,

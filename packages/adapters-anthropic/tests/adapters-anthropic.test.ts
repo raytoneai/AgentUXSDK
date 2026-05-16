@@ -50,6 +50,7 @@ describe("Anthropic adapter", () => {
       toolCallStreaming: true,
       reasoningSummary: false,
       rawReasoning: false,
+      reasoning: { emits: "status", control: "none" },
       parallelToolCalls: true,
     });
     expect(packageJson.dependencies ?? {}).not.toHaveProperty("@anthropic-ai/sdk");
