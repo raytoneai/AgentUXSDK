@@ -272,7 +272,10 @@ export function hasReplayBufferMiss(events: AgentUXEvent[], afterSeq: number): b
 }
 
 export function loadOpenRouterEnv(): OpenRouterExampleEnv {
-  const fileEnv = readDotEnv(envPath);
+  const fileEnv = {
+    ...readDotEnv(envPath),
+    ...readDotEnv(optionalEnv(process.env.AGENT_UX_OPENROUTER_ENV_PATH)),
+  };
   return {
     apiKey: process.env.OPENROUTER_API_KEY ?? fileEnv.OPENROUTER_API_KEY ?? "",
     model: process.env.OPENROUTER_MODEL ?? fileEnv.OPENROUTER_MODEL ?? DEFAULT_OPENROUTER_MODEL,
@@ -1116,8 +1119,8 @@ function sendJSON(res: ServerResponse, statusCode: number, body: unknown): void 
   res.end(JSON.stringify(body));
 }
 
-function readDotEnv(path: string): Record<string, string> {
-  if (!existsSync(path)) {
+function readDotEnv(path: string | undefined): Record<string, string> {
+  if (!path || !existsSync(path)) {
     return {};
   }
 

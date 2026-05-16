@@ -4,6 +4,32 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M22 - React OpenRouter Example
+
+Added:
+
+- Added `examples/openrouter-react`, a Vite + React example that consumes `@agent-ux/react` hooks and streams canonical events through the existing OpenRouter/OpenAI-compatible server path.
+- Added browser-level fixture coverage proving the React app sends a local `/api/runs` request, receives canonical SSE events, updates the React hook view model, renders the assistant answer, and logs ordered canonical events.
+- Added an OpenRouter env-file override so examples that reuse the shared server path can read their own `.env` file without sending keys to browser code.
+
+Changed:
+
+- Added TSX to the repo typecheck surface and enabled the React JSX transform in the shared TypeScript config.
+
+Kept out:
+
+- Did not change core protocol semantics, runtime reducer behavior, render-core policy, provider adapter contracts, or the OpenRouter normalization path.
+- Did not add reusable React components or move example-local OpenRouter server logic into a package.
+- Did not add a real Anthropic or Gemini UI example.
+
+Verified:
+
+- `./node_modules/.bin/vitest run examples/openrouter-react/tests/openrouter-react.test.ts` passes with 3 tests.
+- `./node_modules/.bin/vitest run examples/openrouter-webui/tests/openrouter-webui.test.ts -t "loads OpenRouter env values from an override env file"` passes.
+- `npm run typecheck` passes.
+- `npm run check` passes with 19 test files and 188 tests.
+- Real OpenRouter smoke through `examples/openrouter-react` local `/api/runs` passed with 9 canonical events, `run.finished`, no `run.error`, and streamed text `Agent UX live smoke ok`.
+
 ### M21 - Release Prep
 
 Added:

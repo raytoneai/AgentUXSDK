@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -30,6 +30,7 @@ import {
 import {
   handleApiRequest,
   hasReplayBufferMiss,
+  loadOpenRouterEnv,
   replayEventsAfterSeq,
   resolveAfterSeq,
 } from "../server/index";
@@ -86,6 +87,50 @@ async function loadToolFixtureChunks() {
 }
 
 describe("openrouter-webui example", () => {
+  it("loads OpenRouter env values from an override env file", async () => {
+    const originalEnvPath = process.env.AGENT_UX_OPENROUTER_ENV_PATH;
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalModel = process.env.OPENROUTER_MODEL;
+    const dir = await mkdtemp(join(tmpdir(), "agent-ux-openrouter-env-"));
+    const envPath = join(dir, ".env");
+
+    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.OPENROUTER_MODEL;
+    process.env.AGENT_UX_OPENROUTER_ENV_PATH = envPath;
+    await writeFile(envPath, [
+      "OPENROUTER_API_KEY=override-key",
+      "OPENROUTER_MODEL=override/model",
+      "OPENROUTER_HTTP_REFERER=https://example.test",
+      "OPENROUTER_APP_TITLE=Override Title",
+    ].join("\n"));
+
+    try {
+      expect(loadOpenRouterEnv()).toEqual({
+        apiKey: "override-key",
+        model: "override/model",
+        referer: "https://example.test",
+        appTitle: "Override Title",
+      });
+    } finally {
+      if (originalEnvPath === undefined) {
+        delete process.env.AGENT_UX_OPENROUTER_ENV_PATH;
+      } else {
+        process.env.AGENT_UX_OPENROUTER_ENV_PATH = originalEnvPath;
+      }
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      if (originalModel === undefined) {
+        delete process.env.OPENROUTER_MODEL;
+      } else {
+        process.env.OPENROUTER_MODEL = originalModel;
+      }
+      await rm(dir, { force: true, recursive: true });
+    }
+  });
+
   it("routes run and client event API paths through the Vite middleware", () => {
     expect(isOpenRouterApiPath("/api/runs")).toBe(true);
     expect(isOpenRouterApiPath("/api/runs?afterSeq=3")).toBe(true);

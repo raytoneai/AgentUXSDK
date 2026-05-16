@@ -6,9 +6,16 @@ This handover is intentionally short. Version history and milestone details live
 
 Use this section first after clearing context.
 
+Current completion framing:
+
+- `v0.1 kernel`: complete. The protocol, SSE transport, runtime, render-core headless projection, provider normalization, and React hooks proof form a coherent SDK kernel.
+- `publish-shape RC`: complete. The nine real SDK packages have dist builds, public package metadata, locked release invariants, and pack/publish dry-runs.
+- `actual npm release`: not complete. Do not publish until legal and package metadata blockers are cleared.
+- `production-ready SDK`: not complete. More provider examples, observability, broader renderer surface, and ecosystem compatibility policy still need decisions and implementation.
+
 Completed:
 
-- The repo is complete through M21.
+- The repo is complete through M22.
 - Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
 - The nine real SDK packages are release-shaped for `0.1.0`: package exports point to `dist`, build emits ESM JavaScript plus declarations, public publish metadata is present, and pack/publish dry-runs target only the real SDK packages.
 - `@agent-ux/transport-sse` now supports EventSource-compatible GET resume metadata, browser `message` payload ingestion, reconnect callbacks, gap buffering/recovery, transport-stall reconnect, and bounded reconnect attempts.
@@ -16,6 +23,7 @@ Completed:
 - Sanitized live Anthropic Messages fixtures now cover text streaming, tool use, bad model, malformed request, and bad auth paths; the live bad-auth shape is covered by regression tests.
 - Sanitized live Gemini GenerateContent fixtures now cover text streaming, function call, bad model, malformed request, and bad auth paths; regressions cover cumulative usage metadata, no-id function calls, Google status/reason error mapping, and invalid API key details.
 - `examples/openrouter-webui` proves a real OpenRouter/OpenAI-compatible path plus local demo paths for tool approval, UI artifacts, and capabilities.
+- `examples/openrouter-react` proves a React app path using `@agent-ux/react` over the same canonical OpenRouter/OpenAI-compatible stream; it catches React SDK DX gaps without changing protocol semantics.
 - P0 upstream client events are implemented separately from downstream `AgentUXEvent`.
 - P0 UI artifact schemas are implemented for `markdown`, `card`, and `form`.
 - P1 `capability.*` protocol, runtime state, render-core tray projection, and WebUI demo are implemented.
@@ -29,17 +37,21 @@ Not completed:
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - Actual npm package publishing.
-- Package-level README files, license metadata, repository metadata, provenance/signing, and CI release automation.
+- Actual publish blockers: license metadata, repository metadata, package-level README strategy, and publish docs.
+- Release process hardening: provenance/signing, CI release automation, per-package changelog strategy, and pre-1.0 semver/deprecation policy.
+- Ecosystem compatibility policy: packages are currently ESM-only and internal dependencies are lockstep-pinned to exact versions such as `0.1.0`.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
 - Production multi-tool-call continuation aggregation.
+- Production observability: structured error reporting hooks, metrics hooks, and trace integration points.
 - Full A2UI-style component tree schema beyond P0 `markdown` / `card` / `form`.
 - LangChain/LangGraph runtime integration or adapter work.
 
 Recommended next `/goal`:
 
 ```txt
-Implement M22: build a React + Anthropic real example that consumes `@agent-ux/react`, exercises the live-validated Anthropic adapter shape through the canonical runtime/render-core path, and catches remaining SDK DX gaps without changing core protocol semantics.
+Implement M23: scope TBD. Candidates include OpenRouter reasoning field coverage, request-side
+reasoning policy, or the Vue/Svelte wrapper proof for `render-core`.
 ```
 
 ## Completed Milestones
@@ -64,6 +76,7 @@ Implement M22: build a React + Anthropic real example that consumes `@agent-ux/r
 - M19 added sanitized live Gemini GenerateContent fixtures for text streaming, function call, bad model, malformed request, and bad auth paths, then fixed cumulative-usage terminal detection, fallback tool call ids, broad rate-limit false positives, and invalid API key classification/code.
 - M20 redesigned the SSE client reconnect path around browser EventSource/GET constraints, added headerless resume metadata, EventSource message ingestion, gap buffering/recovery from the last contiguous seq, transport-stall reconnect, and bounded reconnect attempts.
 - M21 prepared the real SDK packages for a `0.1.0` npm release by adding dist builds, public package metadata, dist exports, release metadata tests, root README quick-start docs, and pack/publish dry-run scripts while keeping the LangChain placeholder private.
+- M22 added `examples/openrouter-react`, a Vite + React app that consumes `@agent-ux/react`, reuses the existing OpenRouter/OpenAI-compatible canonical SSE server path, and has browser fixture coverage for React hook rendering of streamed canonical events.
 
 Latest full verification:
 
@@ -75,8 +88,19 @@ Result:
 
 ```txt
 typecheck passed
-18 test files passed
-184 tests passed
+19 test files passed
+188 tests passed
+```
+
+Latest live OpenRouter smoke:
+
+```txt
+examples/openrouter-react local /api/runs
+real OPENROUTER_API_KEY from ignored env
+9 canonical events
+run.finished emitted
+no run.error
+assistant text: Agent UX live smoke ok
 ```
 
 ## Completed Surface
@@ -99,12 +123,16 @@ Release surface:
 - Non-release private workspaces: repo root, `examples/openrouter-webui`, and historical placeholder `@agent-ux/adapters-langchain`.
 - `npm run build` emits ignored `dist/` artifacts for release packages.
 - `npm run pack:dry-run` and `npm run publish:dry-run` target only the nine publishable packages.
+- Current release format is ESM-only. There is no CJS or dual-package build.
+- Internal `@agent-ux/*` dependencies are exact-version lockstep pins, not caret ranges. Keep this explicit or change it deliberately before publishing.
+- `@agent-ux/adapters-langchain` remains `private: true` and `0.0.0`; its internal dependency pins were bumped only to keep workspace install/lockfile resolution clean.
 
 Example:
 
 - `examples/openrouter-webui` is vanilla TypeScript.
+- `examples/openrouter-react` is React + Vite and consumes `@agent-ux/react`; it does not import runtime or render-core selectors directly in the UI.
 - Browser calls only local `/api/runs`.
-- Server reads `OPENROUTER_API_KEY`; the key is ignored by Git and never sent to the browser.
+- Server reads `OPENROUTER_API_KEY`; the key is ignored by Git and never sent to the browser. Reused examples can set `AGENT_UX_OPENROUTER_ENV_PATH` to point the shared server at their own `.env`.
 - OpenRouter Chat Completions SSE is parsed locally, normalized through adapter-core, streamed as canonical SSE, dispatched into runtime, and rendered through render-core.
 - The local demo tool approval path now sends the tool result back to OpenRouter and streams the final assistant answer.
 - The example test suite drives the demo tool UI through browser-level approval and verifies the final continuation answer renders.
@@ -176,6 +204,7 @@ OpenRouter example tests:
 
 ```sh
 ./node_modules/.bin/vitest run examples/openrouter-webui/tests/openrouter-webui.test.ts
+./node_modules/.bin/vitest run examples/openrouter-react/tests/openrouter-react.test.ts
 ```
 
 Render-core artifact tests:
@@ -194,6 +223,7 @@ Run the local WebUI:
 
 ```sh
 npm --prefix examples/openrouter-webui run dev -- --port 5180
+npm --prefix examples/openrouter-react run dev -- --port 5181
 ```
 
 Vite may choose the next free port if `5180` is already in use.
@@ -204,9 +234,14 @@ Do not treat these as implemented:
 
 - Full markdown rendering.
 - Anthropic or Gemini SDK usage. Anthropic and Gemini live fixtures are sanitized and replayed offline; automated tests do not make live network calls.
+- A real Anthropic or Gemini UI example. The React example uses OpenRouter/OpenAI-compatible streaming to validate React SDK DX because `@agent-ux/react` consumes runtime/render-core state, not provider-native streams.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - Vue/Svelte wrapper proof for `render-core`.
-- npm package publishing.
+- npm package publishing. Current state is `v0.1 kernel + publish-shape RC`, not an actual release candidate.
+- License metadata, repository metadata, package-level README strategy, publish docs, per-package changelog strategy, provenance/signing, and CI release automation.
+- Dual ESM/CJS build. Release packages are ESM-only.
+- Written pre-1.0 semver/deprecation policy.
+- Production observability hooks for structured errors, metrics, or tracing.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
 - Production multi-tool-call continuation aggregation.
@@ -312,31 +347,3 @@ tool.call.awaiting_approval
 
 The example-local tool registry and tool-result continuation still fit only as example implementation details after the P0 protocol shape is in place. Do not promote them into reusable runtime APIs until another harness/provider proves the abstraction.
 
-## Recommended Next Step
-
-M20 should address the known EventSource/GET auto reconnect gap in `@agent-ux/transport-sse`. Provider live-fixture validation has now covered OpenRouter/OpenAI-compatible, Anthropic Messages, and Gemini GenerateContent paths.
-
-Recommended scope:
-
-- Redesign the client helper around browser-compatible EventSource/GET reconnect semantics.
-- Preserve transport-agnostic canonical events; do not move runtime reducer or render-core logic into transport.
-- Resume by seq/Last-Event-ID-compatible metadata and keep duplicate seq events safe for downstream runtime dedupe.
-- Keep server helpers able to send heartbeat events.
-- Cover reconnect, heartbeat, duplicate seq handling, gap recovery, and transport/model stall state transitions with fake timer or mock stream tests.
-
-Keep out of M20 unless explicitly chosen:
-
-- Component library work.
-- Styling/design-system work.
-- Provider SDK integration.
-- Automated live provider smoke tests.
-- LangChain/LangGraph runtime integration or adapter work.
-- DeepSeek, Kimi, Qwen, LM Studio, or generic OpenAI-compatible adapter work.
-- Harness extraction.
-- Markdown renderer work.
-- Publishing/package build changes.
-- Reusable tool registry/runtime APIs.
-
-Future protocol audit candidate:
-
-- If protocol coverage needs another explicit review pass, run a LangChain/LangGraph-informed orchestration event audit. Use their `messages`, `tools`, `lifecycle`, `values`, `updates`, `custom`, and interrupt/resume concepts only as references for canonical Agent UX coverage. Do not implement `adapters-langchain` unless a future task explicitly chooses LangChain runtime integration.
