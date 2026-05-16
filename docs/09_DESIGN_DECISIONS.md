@@ -106,13 +106,13 @@
 
 影响：复杂 UI 仍使用 `artifact.kind = "custom"` 或产品自定义 renderer。标准 form 的 `payloadSchema` / `valueSchema` 只是客户端提示，服务端仍必须权威校验提交 payload。
 
-## Decision 14: LangChain/LangGraph 是参照，不是默认 provider adapter
+## Decision 14: LangChain/LangGraph 是参照，不是 provider adapter
 
-结论：不把 LangChain/LangGraph 当成默认 provider，也不把 `adapters-langchain` 作为自然的下一步。它们只作为 agent orchestration / UI event flow 的对照样本。
+结论：不把 LangChain/LangGraph 当成 provider，也不把 `adapters-langchain` 作为自然的下一步。它们只作为 agent orchestration / UI event flow 的对照样本。
 
 原因：本 SDK 的 adapter 层服务主流 LLM provider 形状，例如 OpenAI、Anthropic、Gemini 和 OpenAI-compatible provider。LangChain/LangGraph 是更上层的 framework/runtime；直接把它当 provider 会把 SDK 路线拉向某个 agent framework，并造成不必要依赖。
 
-影响：看到 LangChain 的 `messages/tools/lifecycle/values/updates/custom` stream channel 时，应先做 canonical protocol 审计。若发现缺口，补通用 `AgentUXEvent` 语义或字段；不要新增 `langchain.*` 事件族。即使仓库存在历史 `adapters-langchain` 占位包，也不要把它当成下一阶段目标。只有明确需求是接入 LangChain runtime 时，才单独设计 fixture-only framework adapter。
+影响：看到 LangChain 的 `messages/tools/lifecycle/values/updates/custom` stream channel 时，应先做 canonical protocol 审计。若发现缺口，补通用 `AgentUXEvent` 语义或字段；不要新增 `langchain.*` 事件族。即使仓库存在历史 `adapters-langchain` 占位包，也不要把它当成下一阶段目标；本 SDK 不做 LangChain/LangGraph runtime adapter。
 
 ## 修改决策的流程
 

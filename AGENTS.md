@@ -194,6 +194,6 @@ type AgentUXEventBase = {
 
 遇到不确定的 provider 原始事件格式时，不要硬编码猜测；先做 adapter interface 和 mock provider event，真实 provider adapter 放到后续任务。
 
-不要把 LangChain/LangGraph 当成默认 provider 或默认 adapter 目标。它们可以作为 agent orchestration / UI event flow 的设计参照，用来审计 canonical events 是否覆盖 message、tool、state、lifecycle、interrupt 等通用 UX 场景；除非明确要求接入 LangChain runtime，否则不要实现 `adapters-langchain`。
+不要把 LangChain/LangGraph 当成 provider 或 adapter 目标。它们可以作为 agent orchestration / UI event flow 的设计参照，用来审计 canonical events 是否覆盖 message、tool、state、lifecycle、interrupt 等通用 UX 场景；但本 SDK 的集成方向是 LLM provider 与 provider-neutral UI/UX 字段，不做 LangChain/LangGraph runtime 集成，不实现 `adapters-langchain`。
 
 如果当前任务需要引入第三方依赖，先确认它是否会把核心包绑定到某个前端框架。核心包不允许依赖 React、Vue、Svelte、Next、Vercel runtime。

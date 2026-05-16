@@ -4,7 +4,7 @@
 
 ## 核心结论
 
-LangChain/LangGraph 不是本项目的默认 provider，也不是默认 adapter 目标。
+LangChain/LangGraph 不是本项目的 provider，也不是 adapter 目标。
 
 本 SDK 优先服务主流 LLM provider 形状：
 
@@ -57,7 +57,7 @@ framework.lifecycle
 
 ## 不要做
 
-不要默认实现 `@agent-ux/adapters-langchain`。
+不要实现 `@agent-ux/adapters-langchain`。
 
 不要在核心包里引入 LangChain/LangGraph dependency。
 
@@ -65,4 +65,4 @@ framework.lifecycle
 
 不要为了匹配 LangChain channel 而新增 provider/framework-specific event type。
 
-只有当明确任务是“接入 LangChain/LangGraph runtime”时，才设计单独 framework adapter。即使这样，也应先用 fixture-only recorded/mock events 验证 normalization，不调用真实 graph，不引入 runtime 依赖。
+不要设计 LangChain/LangGraph framework adapter。Agent UX SDK 的集成方向是 LLM provider 与 provider-neutral UI/UX 字段；LangChain/LangGraph 仅作为事件语义审计参考。

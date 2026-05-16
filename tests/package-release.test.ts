@@ -12,6 +12,7 @@ const publishablePackageFiles = [
   "packages/adapters-anthropic/package.json",
   "packages/adapters-gemini/package.json",
   "packages/react/package.json",
+  "packages/vue/package.json",
 ];
 
 const privatePackageFiles = [
@@ -30,6 +31,7 @@ const internalPackageNames = new Set([
   "@agent-ux/adapters-anthropic",
   "@agent-ux/adapters-gemini",
   "@agent-ux/react",
+  "@agent-ux/vue",
 ]);
 
 describe("release package metadata", () => {

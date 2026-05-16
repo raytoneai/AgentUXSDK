@@ -9,7 +9,7 @@ Use this section first after clearing context.
 Current completion framing:
 
 - `v0.1 kernel`: complete. The protocol, SSE transport, runtime, render-core headless projection, provider normalization, and React hooks proof form a coherent SDK kernel.
-- `publish-shape RC`: complete. The nine real SDK packages have dist builds, public package metadata, locked release invariants, and pack/publish dry-runs.
+- `publish-shape RC`: complete. The ten real SDK packages have dist builds, public package metadata, locked release invariants, and pack/publish dry-runs.
 - `actual npm release`: not complete. Do not publish until legal and package metadata blockers are cleared.
 - `production-ready SDK`: not complete. More provider examples, observability, broader renderer surface, and ecosystem compatibility policy still need decisions and implementation.
 
@@ -17,9 +17,10 @@ Completed:
 
 - The repo is complete through M23.
 - Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
-- The nine real SDK packages are release-shaped for `0.1.0`: package exports point to `dist`, build emits ESM JavaScript plus declarations, public publish metadata is present, and pack/publish dry-runs target only the real SDK packages.
+- The ten real SDK packages are release-shaped for `0.1.0`: package exports point to `dist`, build emits ESM JavaScript plus declarations, public publish metadata is present, and pack/publish dry-runs target only the real SDK packages.
 - `@agent-ux/transport-sse` now supports EventSource-compatible GET resume metadata, browser `message` payload ingestion, reconnect callbacks, gap buffering/recovery, transport-stall reconnect, and bounded reconnect attempts.
 - `@agent-ux/react` proves a hooks-only React wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
+- `@agent-ux/vue` proves a composables-only Vue wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
 - `examples/openrouter-webui` now maps OpenRouter Chat Completions reasoning fields into canonical `reasoning.*` events without leaking raw/encrypted reasoning, plumbs OpenRouter usage extras and provider finish metadata, and defends empty `finish_reason=length` as `MODEL_OUTPUT_TRUNCATED`.
 - `@agent-ux/adapters-core` now exposes `ReasoningRequestPolicy`, `ReasoningAdapterOptions`, structured `ReasoningCapability`, and capability-policy validation helpers; the OpenRouter example maps reasoning effort/budget/exclude request policy into the OpenRouter request body.
 - `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core` now preserve reasoning summary kind and keep raw/encrypted reasoning hidden unless debug rendering is explicitly requested.
@@ -32,14 +33,14 @@ Completed:
 - P0 UI artifact schemas are implemented for `markdown`, `card`, and `form`.
 - P1 `capability.*` protocol, runtime state, render-core tray projection, and WebUI demo are implemented.
 - Browser-level E2E coverage exists for the OpenRouter demo tool continuation flow and capability attach flow.
-- Post-M16 docs clarify that LangChain/LangGraph are orchestration and UI event-flow references, not default provider adapter targets.
+- Post-M16 docs clarify that LangChain/LangGraph are orchestration and UI event-flow references only, not provider or adapter targets.
 
 Not completed:
 
 - OpenRouter `finish_reason=content_filter` is not handled defensively yet.
 - OpenRouter annotations, images, audio, logprobs, and native multimodal output fields are typed as provider fields but not mapped into canonical protocol families.
 - Packaged OpenAI/Anthropic/Gemini adapters declare reasoning capabilities, but request-side `ReasoningRequestPolicy` mapping is only implemented in the OpenRouter example request owner.
-- Vue/Svelte wrapper proof for `render-core`.
+- Svelte wrapper proof for `render-core`.
 - Full markdown rendering.
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
@@ -52,13 +53,13 @@ Not completed:
 - Production multi-tool-call continuation aggregation.
 - Production observability: structured error reporting hooks, metrics hooks, and trace integration points.
 - Full A2UI-style component tree schema beyond P0 `markdown` / `card` / `form`.
-- LangChain/LangGraph runtime integration or adapter work.
 
 Recommended next `/goal`:
 
 ```txt
-Implement M24: add a Vue or Svelte wrapper proof over runtime/render-core, keeping it
-headless and transport/provider independent. Do not add a component library.
+Implement M25: handle OpenRouter finish_reason=content_filter defensively in the
+OpenRouter example canonical stream, with user-safe terminal behavior and regression
+coverage. Do not expose provider raw filter details to normal UI state.
 ```
 
 ## Completed Milestones
@@ -77,7 +78,7 @@ headless and transport/provider independent. Do not add a component library.
 - Post-M14 Chrome visual QA covered 20 OpenRouter WebUI paths and fixed user-wait stall handling, tool approval pending cleanup, local Stop status, and expanded event-log overflow.
 - M15 added a fixture-only Anthropic Messages stream adapter, proving `@agent-ux/adapters-core` can normalize a second provider shape without an Anthropic API key, live network call, or Anthropic SDK dependency. The Anthropic and OpenAI adapters also normalize proxy-style error wrappers that omit a top-level event `type`.
 - M16 added a fixture-only Gemini GenerateContent stream adapter for raw response chunks without a synthetic top-level event envelope, covering text streaming, full `functionCall.args` normalization, provider error normalization, usage metadata, stable seq generation, and unknown/private field filtering without a Gemini SDK dependency or UI example changes.
-- Post-M16 documentation updated the project guidance so LangChain/LangGraph are treated only as orchestration event-flow references unless a future task explicitly chooses LangChain runtime integration.
+- Post-M16 documentation updated the project guidance so LangChain/LangGraph are treated only as orchestration event-flow references, not SDK integration targets.
 - M17 added `@agent-ux/react` as a hooks-only React wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, rerender behavior, unsubscribe cleanup, visibility policy, timeline projection, and package dependency boundaries.
 - M18 added sanitized live Anthropic Messages fixtures for text streaming, tool use, bad model, malformed request, and bad auth paths, then fixed live invalid API key normalization so it reports `category = "auth"` and `code = "invalid_api_key"`.
 - M19 added sanitized live Gemini GenerateContent fixtures for text streaming, function call, bad model, malformed request, and bad auth paths, then fixed cumulative-usage terminal detection, fallback tool call ids, broad rate-limit false positives, and invalid API key classification/code.
@@ -85,19 +86,24 @@ headless and transport/provider independent. Do not add a component library.
 - M21 prepared the real SDK packages for a `0.1.0` npm release by adding dist builds, public package metadata, dist exports, release metadata tests, root README quick-start docs, and pack/publish dry-run scripts while keeping the LangChain placeholder private.
 - M22 added `examples/openrouter-react`, a Vite + React app that consumes `@agent-ux/react`, reuses the existing OpenRouter/OpenAI-compatible canonical SSE server path, and has browser fixture coverage for React hook rendering of streamed canonical events.
 - M23 added OpenRouter reasoning event mapping, OpenRouter usage/provider metadata field coverage, empty length-finish defense, reasoning request policy types and OpenRouter request mapping, structured adapter reasoning capability declarations, and render-core raw/encrypted reasoning display safeguards.
+- M24 added `@agent-ux/vue` as a composables-only Vue wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, reactive policy projection, unsubscribe cleanup, timeline projection, and package dependency boundaries.
 
 Latest full verification:
 
 ```txt
 npm run check
+npm run pack:dry-run
+npm run publish:dry-run
 ```
 
 Result:
 
 ```txt
 typecheck passed
-19 test files passed
-198 tests passed
+21 test files passed
+204 tests passed
+pack dry-run passed for ten publishable packages
+publish dry-run passed for ten publishable packages
 ```
 
 Latest live OpenRouter smoke before M23:
@@ -124,13 +130,14 @@ Core packages:
 - `@agent-ux/adapters-anthropic`: Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, live bad-auth normalization, usage metadata, and raw/private reasoning-like field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/adapters-gemini`: GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, live Google status/reason error mapping, cumulative usage metadata, stable seq generation, and unknown/private provider field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/react`: hooks-only React wrapper proof exposing `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps React as a peer dependency.
+- `@agent-ux/vue`: composables-only Vue wrapper proof exposing `useAgentUXRuntime`, `useAgentUXState`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps Vue as a peer dependency.
 
 Release surface:
 
-- Publishable packages: `@agent-ux/protocol`, `@agent-ux/transport-sse`, `@agent-ux/runtime`, `@agent-ux/render-core`, `@agent-ux/adapters-core`, `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`, and `@agent-ux/react`.
+- Publishable packages: `@agent-ux/protocol`, `@agent-ux/transport-sse`, `@agent-ux/runtime`, `@agent-ux/render-core`, `@agent-ux/adapters-core`, `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`, `@agent-ux/react`, and `@agent-ux/vue`.
 - Non-release private workspaces: repo root, `examples/openrouter-webui`, and historical placeholder `@agent-ux/adapters-langchain`.
 - `npm run build` emits ignored `dist/` artifacts for release packages.
-- `npm run pack:dry-run` and `npm run publish:dry-run` target only the nine publishable packages.
+- `npm run pack:dry-run` and `npm run publish:dry-run` target only the ten publishable packages.
 - Current release format is ESM-only. There is no CJS or dual-package build.
 - Internal `@agent-ux/*` dependencies are exact-version lockstep pins, not caret ranges. Keep this explicit or change it deliberately before publishing.
 - `@agent-ux/adapters-langchain` remains `private: true` and `0.0.0`; its internal dependency pins were bumped only to keep workspace install/lockfile resolution clean.
@@ -245,7 +252,7 @@ Do not treat these as implemented:
 - Anthropic or Gemini SDK usage. Anthropic and Gemini live fixtures are sanitized and replayed offline; automated tests do not make live network calls.
 - A real Anthropic or Gemini UI example. The React example uses OpenRouter/OpenAI-compatible streaming to validate React SDK DX because `@agent-ux/react` consumes runtime/render-core state, not provider-native streams.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
-- Vue/Svelte wrapper proof for `render-core`.
+- Svelte wrapper proof for `render-core`.
 - npm package publishing. Current state is `v0.1 kernel + publish-shape RC`, not an actual release candidate.
 - License metadata, repository metadata, package-level README strategy, publish docs, per-package changelog strategy, provenance/signing, and CI release automation.
 - Dual ESM/CJS build. Release packages are ESM-only.
@@ -256,7 +263,7 @@ Do not treat these as implemented:
 - Reusable tool registry/runtime APIs.
 - Production multi-tool-call continuation aggregation.
 - Full A2UI-style component tree schema beyond P0 `markdown` / `card` / `form`.
-- LangChain/LangGraph runtime integration. Treat LangChain/LangGraph as orchestration and UI event-flow references, not as a default provider adapter target. If a historical `packages/adapters-langchain` placeholder exists, do not treat it as a roadmap signal.
+- LangChain/LangGraph integration is not a roadmap item. Treat them only as optional orchestration/UI event-flow references when auditing canonical events. Do not implement `adapters-langchain`, `langchain.*` protocol events, or LangChain/LangGraph runtime coupling.
 
 Do not move the OpenRouter example into a reusable package yet. It is intentionally example-local until more provider patterns exist.
 
@@ -359,7 +366,7 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## M23 Plan — OpenRouter Reasoning + Field Coverage
 
-Status: implemented in M23. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the M24 recommendation near the top of this file.
+Status: implemented in M23. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the M25 recommendation near the top of this file.
 
 Codex consult session: `019e301c-b146-7b53-8369-b08ad119a0a6` (saved at `.context/codex-session-id`; resume with `/codex` if more questions come up).
 
@@ -485,14 +492,13 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 - Component library, styling, design system work.
 - Provider SDK integration.
 - Automated live provider smoke tests beyond what already exists.
-- LangChain / LangGraph runtime integration.
 - DeepSeek / Kimi / Qwen / LM Studio / generic OpenAI-compatible native adapter work.
 - Harness extraction.
 - Markdown renderer work.
 - npm publishing changes.
 - Reusable tool registry / runtime APIs.
-- Vue/Svelte wrapper proof (bumped to M24+).
+- Vue wrapper proof (completed in M24). Svelte wrapper proof remains deferred.
 
 ### Historical resume note
 
-M23 has been implemented and verified with `npm run check`. Do not resume by starting P0 again; use the recommended M24 goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.
+M23 and M24 have been implemented and verified with `npm run check`. Do not resume by starting P0 again; use the recommended M25 goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.

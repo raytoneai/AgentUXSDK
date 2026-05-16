@@ -21,6 +21,7 @@ const packageAliases = {
   "@agent-ux/runtime": new URL("./packages/runtime/src/index.ts", import.meta.url).pathname,
   "@agent-ux/transport-sse": new URL("./packages/transport-sse/src/index.ts", import.meta.url)
     .pathname,
+  "@agent-ux/vue": new URL("./packages/vue/src/index.ts", import.meta.url).pathname,
 } satisfies Record<string, string>;
 
 export default defineConfig({

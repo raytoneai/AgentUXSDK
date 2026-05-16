@@ -11,6 +11,7 @@ const packages = [
   "packages/adapters-anthropic",
   "packages/adapters-gemini",
   "packages/react",
+  "packages/vue",
 ];
 
 for (const packageDir of packages) {

@@ -77,6 +77,10 @@ agent-ux-sdk/
       src/
         index.ts
       tests/
+    vue/
+      src/
+        index.ts
+      tests/
   examples/
     fake-agent-sse/
     minimal-headless/
@@ -210,7 +214,7 @@ agent-ux-sdk/
 - renderer。
 - frontend framework。
 
-不要默认新增或继续实现 `@agent-ux/adapters-langchain`。如果仓库里存在历史占位目录，它不代表推荐路线或下一阶段目标。LangChain/LangGraph 是 agent framework / orchestration 参照，不是 LLM provider。除非明确任务是接入 LangChain runtime，否则相关工作应放在协议审计或 example/harness 层，不进入 provider adapter 默认包结构。
+不要新增或继续实现 `@agent-ux/adapters-langchain`。如果仓库里存在历史占位目录，它不代表推荐路线或下一阶段目标。LangChain/LangGraph 是 agent framework / orchestration 参照，不是 LLM provider；相关工作仅限协议审计或 example/harness 语义对照，不进入 provider adapter 默认包结构。
 
 ### `@agent-ux/react`
 
@@ -236,6 +240,30 @@ peer dependency：
 - examples。
 - Next/Vercel/runtime-specific framework APIs。
 
+### `@agent-ux/vue`
+
+负责：
+
+- Vue composables for runtime ownership, runtime subscription, replay, and render-core view model projection.
+- framework proof that renderer wrappers consume stable runtime/render-core state instead of transport or provider streams.
+
+依赖：
+
+- `@agent-ux/protocol`
+- `@agent-ux/runtime`
+- `@agent-ux/render-core`
+
+peer dependency：
+
+- `vue`
+
+不能依赖：
+
+- SSE transport。
+- provider adapters。
+- examples。
+- Nuxt/Vercel/runtime-specific framework APIs。
+
 ## Dependency rule
 
 依赖方向只能向下：
@@ -246,6 +274,7 @@ transport-sse → protocol
 runtime → protocol
 render-core → runtime + protocol
 react → render-core + runtime + protocol
+vue → render-core + runtime + protocol
 examples → any package
 ```
 
@@ -259,6 +288,8 @@ render-core → transport-sse
 render-core → provider adapters
 react → transport-sse
 react → provider adapters
+vue → transport-sse
+vue → provider adapters
 core packages → examples
 ```
 

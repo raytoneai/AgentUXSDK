@@ -11,8 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "npm run build && npm run typecheck && npm test",
-    "pack:dry-run": "npm pack --dry-run --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react",
-    "publish:dry-run": "npm publish --dry-run --access public --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react"
+    "pack:dry-run": "npm pack --dry-run --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react --workspace @agent-ux/vue",
+    "publish:dry-run": "npm publish --dry-run --access public --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react --workspace @agent-ux/vue"
   },
   "devDependencies": {
     "@types/node": "^25.7.0",
@@ -23,6 +23,7 @@
     "react-dom": "^19.2.6",
     "react-test-renderer": "^19.2.6",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.6"
+    "vitest": "^4.1.6",
+    "vue": "^3.5.34"
   }
 }

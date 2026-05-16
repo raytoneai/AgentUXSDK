@@ -215,7 +215,7 @@ MVP 策略：先支持 text + function call args normalization。
 
 ### LangChain / LangGraph 只作为参照
 
-LangChain / LangGraph 不是本 SDK 的默认 provider，也不是当前默认 adapter 目标。它们的价值是作为 agent orchestration 和 UI event flow 的对照样本，用来审计 Agent UX canonical events 是否覆盖主流 agent UI 场景。
+LangChain / LangGraph 不是本 SDK 的 provider，也不是 adapter 目标。它们的价值是作为 agent orchestration 和 UI event flow 的对照样本，用来审计 Agent UX canonical events 是否覆盖主流 agent UI 场景。
 
 可借鉴的维度：
 
@@ -227,7 +227,7 @@ LangChain / LangGraph 不是本 SDK 的默认 provider，也不是当前默认 a
 
 不要因为 LangChain 有独立 stream channel 就新增 `langchain.*` 事件族。缺口应优先补 canonical protocol 的通用字段或事件。
 
-只有在明确要接入 LangChain/LangGraph runtime 时，才考虑单独 adapter；该 adapter 也必须是 fixture-only 起步，不引入 LangChain 运行时依赖，不改变核心协议。
+不要为 LangChain/LangGraph 设计单独 runtime adapter。本 SDK 的 adapter 层服务 LLM provider 和 OpenAI-compatible provider；LangChain/LangGraph 只用于审计 canonical event 语义是否覆盖通用 agent UI/UX 场景。
 
 ## Adapter 内部 seq 生成
 

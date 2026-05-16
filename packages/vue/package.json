@@ -1,0 +1,30 @@
+{
+  "name": "@agent-ux/vue",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@agent-ux/protocol": "0.1.0",
+    "@agent-ux/render-core": "0.1.0",
+    "@agent-ux/runtime": "0.1.0"
+  },
+  "peerDependencies": {
+    "vue": ">=3.5.0"
+  },
+  "description": "Composables-only Vue wrapper over the Agent UX runtime and render-core view model.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  }
+}

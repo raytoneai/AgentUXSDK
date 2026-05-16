@@ -4,6 +4,32 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### M24 - Headless Vue Wrapper Proof
+
+Added:
+
+- Added `@agent-ux/vue` as a composables-only Vue wrapper over the canonical runtime and render-core view model.
+- Exposed `useAgentUXRuntime`, `useAgentUXState`, `useAgentUXViewModel`, and `useAgentUXReplay` without adding components, styling, SSE transport coupling, or provider adapter coupling.
+- Added Vue composable tests for deterministic canonical event replay, reactive render policy reprojection, external runtime replay, unsubscribe cleanup, and text/tool/error timeline projection.
+- Added package-boundary coverage proving `@agent-ux/vue` depends only on `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core`, with Vue kept as a peer dependency.
+
+Changed:
+
+- Added `@agent-ux/vue` to the build pipeline, release metadata checks, package aliases, README package list, and pack/publish dry-run workspace list.
+- Added Vue as a root dev dependency for tests and typechecking while keeping it out of core package dependencies.
+
+Kept out:
+
+- Did not add Vue components, CSS, Nuxt-specific APIs, SSE parsing, provider normalization, or example UI work.
+- Did not add a Svelte wrapper.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/vue/tests/vue-composables.test.ts packages/vue/tests/package-boundaries.test.ts packages/react/tests/package-boundaries.test.ts tests/package-release.test.ts` passes with 11 tests.
+- `npm run check` passes with 21 test files and 204 tests.
+- `npm run pack:dry-run` includes `@agent-ux/vue` and the existing publishable SDK packages.
+- `npm run publish:dry-run` reports dry-run publish success for all ten publishable SDK packages.
+
 ### M23 - OpenRouter Reasoning and Request Policy
 
 Added:
