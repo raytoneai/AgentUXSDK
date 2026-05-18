@@ -32,6 +32,7 @@ export type AgentUXAdapterContext = {
   now?: () => number;
   idFactory?: (prefix: string) => string;
   visibilityPolicy?: AgentUXVisibilityPolicy;
+  reasoning?: ReasoningAdapterOptions;
 };
 
 export type ReasoningRequestPolicy =
@@ -48,12 +49,20 @@ export type ReasoningRequestPolicy =
 
 export type ReasoningAdapterOptions = {
   reasoning?: ReasoningRequestPolicy;
+  capture?: ReasoningCapturePolicy;
   excludeReasoning?: boolean;
 };
 
 export type ReasoningCapability = {
-  emits: "none" | "status" | "summary" | "raw" | "encrypted";
+  emits: "none" | "status" | "summary" | "thinking" | "provider_raw" | "raw" | "encrypted";
   control: "none" | "effort" | "budget" | "effort-and-budget";
+};
+
+export type ReasoningCapturePolicy = {
+  request: "off" | "status" | "summary" | "thinking";
+  includeProviderRaw?: boolean;
+  includeOpaqueContinuation?: boolean;
+  persist?: "none" | "session" | "transcript";
 };
 
 export type AgentUXAdapterCapabilities = {
@@ -209,6 +218,12 @@ export function assertReasoningRequestPolicySupported(
   throw new AgentUXReasoningPolicyError(
     `Adapter does not support ${requested} reasoning control.`,
   );
+}
+
+export function shouldCaptureProviderRawReasoning(
+  policy?: ReasoningCapturePolicy,
+): boolean {
+  return policy?.request === "thinking" && policy.includeProviderRaw === true;
 }
 
 export async function* normalizeAgentUXAdapterInput<T>(

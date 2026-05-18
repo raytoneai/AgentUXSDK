@@ -9,16 +9,13 @@ const packageAliases = {
     .pathname,
   "@agent-ux/adapters-gemini": new URL("./packages/adapters-gemini/src/index.ts", import.meta.url)
     .pathname,
-  "@agent-ux/adapters-langchain": new URL(
-    "./packages/adapters-langchain/src/index.ts",
-    import.meta.url,
-  ).pathname,
   "@agent-ux/adapters-openai": new URL("./packages/adapters-openai/src/index.ts", import.meta.url)
     .pathname,
   "@agent-ux/protocol": new URL("./packages/protocol/src/index.ts", import.meta.url).pathname,
   "@agent-ux/react": new URL("./packages/react/src/index.ts", import.meta.url).pathname,
   "@agent-ux/render-core": new URL("./packages/render-core/src/index.ts", import.meta.url).pathname,
   "@agent-ux/runtime": new URL("./packages/runtime/src/index.ts", import.meta.url).pathname,
+  "@agent-ux/svelte": new URL("./packages/svelte/src/index.ts", import.meta.url).pathname,
   "@agent-ux/transport-sse": new URL("./packages/transport-sse/src/index.ts", import.meta.url)
     .pathname,
   "@agent-ux/vue": new URL("./packages/vue/src/index.ts", import.meta.url).pathname,

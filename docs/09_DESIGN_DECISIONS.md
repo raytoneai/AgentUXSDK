@@ -34,13 +34,13 @@
 
 影响：runtime state 需要区分 `text` 和 `visibleText`。
 
-## Decision 5: 不展示 raw chain-of-thought
+## Decision 5: Reasoning 是一等语义，但 raw CoT 不是默认用户内容
 
-结论：只展示 reasoning status 或 reasoning summary。
+结论：协议可以表达 reasoning 状态、公开摘要、provider-sanctioned thinking、opaque continuation 和 debug raw thinking；普通 UX 默认只展示 status 或 safe summary。
 
-原因：不同模型对 reasoning 暴露策略不同；raw CoT 不是稳定、通用、安全的 UI 输出。
+原因：OpenAI / Anthropic / Gemini / AG-UI / Vercel AI SDK / vLLM / LM Studio 对 reasoning 的返回形态不同。把所有内容都叫 summary 会泄漏 raw CoT；完全丢弃 reasoning 又会削弱调试、本地模型和多轮 continuation 能力。
 
-影响：adapter 必须过滤或隐藏 raw reasoning。
+影响：必须拆分 request、capture、display、persistence 四层策略。adapter 可以处理 raw-ish provider 字段，但必须标记为 debug/providerRaw，并且默认不进入普通 view model、transcript、持久化日志或后续模型 history。
 
 ## Decision 6: 每个事件必须有 seq
 

@@ -19,7 +19,8 @@ export type AgentUXRenderVisibilityMode = "user" | "developer" | "debug";
 
 export type AgentUXRenderPolicy = {
   reasoning: {
-    show: "never" | "status" | "summary" | "debug";
+    show: "never" | "status" | "summary" | "thinking" | "debug";
+    showProviderRaw: boolean;
     defaultOpenWhileRunning: boolean;
     collapseWhenDone: boolean;
     collapseDelayMs?: number;
@@ -62,6 +63,7 @@ export type AgentUXRenderPolicyInput = {
 export const defaultAgentUXRenderPolicy: AgentUXRenderPolicy = {
   reasoning: {
     show: "status",
+    showProviderRaw: false,
     defaultOpenWhileRunning: true,
     collapseWhenDone: true,
     collapseDelayMs: 800,
@@ -392,10 +394,7 @@ function toReasoningItem(
   }
 
   const done = reasoning.status === "done" || reasoning.finishedAt !== undefined;
-  const showSummary =
-    policy.reasoning.show === "debug" ||
-    (policy.reasoning.show === "summary" && reasoning.summaryKind !== "raw" &&
-      reasoning.summaryKind !== "encrypted");
+  const showSummary = shouldShowReasoningSummary(reasoning, policy);
   const open = done
     ? !policy.reasoning.collapseWhenDone
     : policy.reasoning.defaultOpenWhileRunning;
@@ -414,6 +413,30 @@ function toReasoningItem(
       priority: 10,
     },
   };
+}
+
+function shouldShowReasoningSummary(
+  reasoning: AgentUXReasoningState,
+  policy: AgentUXRenderPolicy,
+): boolean {
+  const kind = reasoning.summaryKind ?? "summary";
+  const providerRaw = reasoning.providerRaw === true || kind === "raw" || kind === "debug_raw";
+
+  if (kind === "encrypted") {
+    return false;
+  }
+
+  switch (policy.reasoning.show) {
+    case "never":
+    case "status":
+      return false;
+    case "summary":
+      return kind === "summary";
+    case "thinking":
+      return kind === "summary" || kind === "thinking";
+    case "debug":
+      return !providerRaw || policy.reasoning.showProviderRaw;
+  }
 }
 
 function toToolItem(

@@ -120,12 +120,22 @@ export type AgentUXToolCallState = {
 
 ## Reasoning state
 
+Runtime 保存 reasoning 文本语义、provider raw 标记和 private continuation。Provider-sanctioned thinking、debug raw 和 opaque continuation 必须保持边界清晰。
+
 ```ts
 export type AgentUXReasoningState = {
   reasoningId: string;
   status: "thinking" | "planning" | "checking" | "using_tools" | "summarizing" | "done";
   label?: string;
   summary?: string;
+  summaryKind?: "summary" | "thinking" | "debug_raw" | "raw" | "encrypted";
+  providerRaw?: boolean;
+  privateContinuations?: Array<{
+    kind: "encrypted" | "signature" | "redacted";
+    value: string;
+    provider?: string;
+    createdAt: number;
+  }>;
   collapsed: boolean;
   startedAt: number;
   updatedAt: number;
@@ -134,6 +144,8 @@ export type AgentUXReasoningState = {
 ```
 
 Runtime 默认策略：reasoning 运行中展开，finished 后根据 policy 自动折叠。
+
+Runtime 必须把 user-visible reasoning 和 opaque continuation 分开保存。Provider raw/debug reasoning 可以存在于 debug state，但默认不能进入普通 view model、transcript、durable logs 或后续模型 history。Encrypted/signature/redacted continuation 应作为 private continuation state 处理，永不渲染。
 
 ## Reducer 要求
 

@@ -8,22 +8,104 @@ Use this section first after clearing context.
 
 Current completion framing:
 
-- `v0.1 kernel`: complete. The protocol, SSE transport, runtime, render-core headless projection, provider normalization, and React hooks proof form a coherent SDK kernel.
-- `publish-shape RC`: complete. The ten real SDK packages have dist builds, public package metadata, locked release invariants, and pack/publish dry-runs.
-- `actual npm release`: not complete. Do not publish until legal and package metadata blockers are cleared.
+- `v0.1 kernel`: complete. The protocol, SSE transport, runtime, render-core headless projection, provider normalization, and React/Vue/Svelte wrapper proofs form a coherent SDK kernel.
+- `publish-shape RC`: complete. The eleven real SDK packages have dist builds, public package metadata, package-level README/LICENSE files, repository metadata shape, locked release invariants, publish docs, and pack/publish dry-runs.
+- `actual npm release`: not complete. Packages have not been published; do not publish without human npm access/legal approval, a public source repository URL, and a final release decision.
 - `production-ready SDK`: not complete. More provider examples, observability, broader renderer surface, and ecosystem compatibility policy still need decisions and implementation.
+
+Execution priority after M27:
+
+1. Done: fix repository metadata to the real GitHub repository and keep public repository visibility as an actual-publish gate.
+2. Done: decide the ecosystem compatibility policy before release. The `0.1.x` policy is ESM-only, lockstep public package releases, and exact internal dependency pins.
+3. Done: remove the historical LangChain adapter placeholder so it stops looking like an active roadmap signal.
+4. Done: implement the finalized reasoning/CoT policy plan below. This landed before M28 release hardening because it changes protocol semantics and safety boundaries.
+5. Next: implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
+6. Then implement a second request-owning adapter, preferably OpenAI first, to prove `ReasoningRequestPolicy` outside the OpenRouter example before extracting any reusable reference server/harness.
+7. Add a live smoke matrix for real provider paths.
+8. Add production observability hooks for structured errors, metrics, and tracing.
+9. Decide the artifact/UI schema strategy: stay with P0 `markdown`/`card`/`form`, or intentionally move toward an A2UI/OpenUI-compatible subset.
+10. Polish the existing OpenRouter WebUI and React demos rather than starting a new demo.
+
+Reasoning / CoT final plan after AG-UI comparison, LM Studio probing, and Claude Code review:
+
+- Treat reasoning as a first-class protocol surface, but do not treat raw chain-of-thought as ordinary user content.
+- Split four concerns: request/control, capture/serialization, display, and persistence/logging.
+- Keep production defaults conservative: request/capture status or provider-public summary, preserve opaque continuation data only when needed, and display status by default.
+- Distinguish provider-public summary, provider-sanctioned thinking, opaque continuation data, and provider raw/debug thinking. These are not the same product or safety surface.
+- Allow local/debug products to opt into raw-ish provider fields such as LM Studio/vLLM `reasoning_content`, but mark them debug-only and exclude them from normal UI, transcripts, persisted logs, and model-history replay unless explicitly opted in.
+
+Target policy shape:
+
+```ts
+type ReasoningRequestPolicy =
+  | { mode: "off" }
+  | { mode: "auto" }
+  | { mode: "effort"; effort: "minimal" | "low" | "medium" | "high" | { provider: string; value: string } }
+  | { mode: "budget"; budget: { maxReasoningTokens: number; reserveOutputTokens?: number } };
+
+type ReasoningCapturePolicy = {
+  request: "off" | "status" | "summary" | "thinking";
+  includeProviderRaw?: boolean;
+  includeOpaqueContinuation?: boolean;
+  persist?: "none" | "session" | "transcript";
+};
+
+type ReasoningDisplayPolicy = {
+  show: "hidden" | "status" | "summary" | "thinking" | "debug";
+  showProviderRaw?: boolean;
+};
+```
+
+Target canonical mapping:
+
+- OpenAI: public `reasoning.summary` maps to safe summary; encrypted reasoning content maps to opaque continuation and is never rendered.
+- Anthropic: provider-sanctioned thinking/summarized thinking maps to `thinking` or `summary` based on provider field semantics; signatures/redacted blocks map to opaque continuation.
+- Gemini: thought summaries map to safe summary; thought signatures map to opaque continuation.
+- LM Studio/vLLM/OpenAI-compatible local models: `reasoning_content` maps to provider raw/debug thinking only when `includeProviderRaw` is true.
+- AG-UI bridge: map reasoning parts by semantic kind; never map raw provider thinking into safe summary.
+
+Target additive protocol refinement:
+
+- Keep `reasoning.status` and `reasoning.finished`.
+- Keep `reasoning.summary` for final or snapshot safe summaries.
+- Add a general `reasoning.delta` for streamed summary/thinking/debug text, tagged by `kind`.
+- Add `reasoning.private` for encrypted/signature/redacted continuation data; render-core must never display it.
+- Deprecate using `reasoning.summary.kind = "raw"` for new work; treat legacy `"raw"` as `"debug_raw"`. Deprecate using `kind = "encrypted"` in `reasoning.summary`; move new opaque data to `reasoning.private`.
+- Do not add a raw-specific `reasoning.raw.delta` family. If raw-ish local model thinking must flow, use the general reasoning event shape with `kind = "debug_raw"` and `providerRaw = true`.
+
+Implementation plan:
+
+1. Protocol tests first: add fixtures for safe summary, provider-sanctioned thinking, opaque private continuation, LM Studio/vLLM `reasoning_content`, and interleaved reasoning/content/tool streams.
+2. Extend protocol types and validators additively with `reasoning.delta`, `reasoning.private`, `kind = "thinking" | "debug_raw"`, `providerRaw`, and opaque continuation metadata.
+3. Extend runtime state to preserve `kind`, `providerRaw`, and private continuation state separately from user-visible timeline text.
+4. Extend render-core policy so `status`, `summary`, `thinking`, and `debug` have distinct behavior; provider raw is visible only when both capture and display explicitly opt in.
+5. Update adapter-core policy types so request capability, capture policy, display policy, and persistence policy are separate.
+6. Add LM Studio/vLLM-compatible normalization for `delta.reasoning_content` in an OpenAI-compatible adapter path, gated by `includeProviderRaw`.
+7. Add AG-UI bridge mapping after canonical reasoning semantics are stable.
+
+Non-negotiable invariants:
+
+- `providerRaw: true` content is excluded from normal transcripts, durable logs, and message history sent back to models unless an explicit debug/admin persistence policy opts in.
+- `reasoning.private` is never rendered and never exposed through ordinary view models.
+- `display = "summary"` never shows `debug_raw`.
+- UI display switches cannot make uncaptured raw thinking appear; capture is a server/adapter boundary decision.
 
 Completed:
 
-- The repo is complete through M23.
+- The repo is complete through M27.
 - Core SDK layers are implemented: protocol, SSE transport, runtime, render-core, adapters-core, OpenAI, Anthropic, and Gemini fixture-based adapters.
-- The ten real SDK packages are release-shaped for `0.1.0`: package exports point to `dist`, build emits ESM JavaScript plus declarations, public publish metadata is present, and pack/publish dry-runs target only the real SDK packages.
+- The eleven real SDK packages are release-shaped for `0.1.0`: package exports point to `dist`, build emits ESM JavaScript plus declarations, public publish metadata is present, package-level README/LICENSE files exist, repository metadata points at package directories, publish docs exist, and pack/publish dry-runs target only the real SDK packages.
 - `@agent-ux/transport-sse` now supports EventSource-compatible GET resume metadata, browser `message` payload ingestion, reconnect callbacks, gap buffering/recovery, transport-stall reconnect, and bounded reconnect attempts.
 - `@agent-ux/react` proves a hooks-only React wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
 - `@agent-ux/vue` proves a composables-only Vue wrapper over runtime/render-core without adding components or coupling to transport/provider streams.
-- `examples/openrouter-webui` now maps OpenRouter Chat Completions reasoning fields into canonical `reasoning.*` events without leaking raw/encrypted reasoning, plumbs OpenRouter usage extras and provider finish metadata, and defends empty `finish_reason=length` as `MODEL_OUTPUT_TRUNCATED`.
+- `@agent-ux/svelte` proves a stores-only Svelte wrapper over runtime/render-core without adding components, CSS, SvelteKit APIs, or coupling to transport/provider streams.
+- `examples/openrouter-webui` now maps OpenRouter Chat Completions reasoning fields into canonical `reasoning.*` events without leaking raw/encrypted reasoning, plumbs OpenRouter usage extras and provider finish metadata, defends empty `finish_reason=length` as `MODEL_OUTPUT_TRUNCATED`, and maps `finish_reason=content_filter` to a safe `MODEL_OUTPUT_FILTERED` policy error.
 - `@agent-ux/adapters-core` now exposes `ReasoningRequestPolicy`, `ReasoningAdapterOptions`, structured `ReasoningCapability`, and capability-policy validation helpers; the OpenRouter example maps reasoning effort/budget/exclude request policy into the OpenRouter request body.
-- `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core` now preserve reasoning summary kind and keep raw/encrypted reasoning hidden unless debug rendering is explicitly requested.
+- `@agent-ux/protocol` now has additive `reasoning.delta` and `reasoning.private` events with validation, builders, fixtures, and tests. New raw-ish local provider thinking uses `reasoning.delta kind="debug_raw" providerRaw=true`; opaque continuation uses `reasoning.private`.
+- `@agent-ux/runtime` now accumulates streamed reasoning deltas, preserves `summaryKind` and `providerRaw`, and stores private continuation state separately from renderable timeline text.
+- `@agent-ux/render-core` now distinguishes `status`, `summary`, `thinking`, and `debug` display modes. Provider raw/debug reasoning is hidden unless debug display and `showProviderRaw` are both explicitly enabled; `reasoning.private` is never exposed in ordinary view models.
+- `@agent-ux/adapters-core` now separates request policy from capture policy and exposes `shouldCaptureProviderRawReasoning`.
+- `@agent-ux/adapters-openai` now handles OpenAI-compatible Chat Completions chunks without a top-level event type and maps local LM Studio/vLLM-style `delta.reasoning_content` only behind explicit debug capture.
 - `examples/openrouter-webui` and `examples/openrouter-react` expose minimal reasoning request controls for auto/off/effort/budget modes and excluding provider reasoning from responses.
 - Sanitized live Anthropic Messages fixtures now cover text streaming, tool use, bad model, malformed request, and bad auth paths; the live bad-auth shape is covered by regression tests.
 - Sanitized live Gemini GenerateContent fixtures now cover text streaming, function call, bad model, malformed request, and bad auth paths; regressions cover cumulative usage metadata, no-id function calls, Google status/reason error mapping, and invalid API key details.
@@ -37,17 +119,16 @@ Completed:
 
 Not completed:
 
-- OpenRouter `finish_reason=content_filter` is not handled defensively yet.
 - OpenRouter annotations, images, audio, logprobs, and native multimodal output fields are typed as provider fields but not mapped into canonical protocol families.
 - Packaged OpenAI/Anthropic/Gemini adapters declare reasoning capabilities, but request-side `ReasoningRequestPolicy` mapping is only implemented in the OpenRouter example request owner.
-- Svelte wrapper proof for `render-core`.
+- AG-UI bridge mapping for the finalized reasoning semantics is not implemented yet.
 - Full markdown rendering.
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - Actual npm package publishing.
-- Actual publish blockers: license metadata, repository metadata, package-level README strategy, and publish docs.
+- Public repository URL confirmation. The intended repo is now `https://github.com/flamingtonForAI/agent-ux-sdk`, currently private and empty; make it publicly accessible or replace it with the final public source URL before publishing public npm packages.
 - Release process hardening: provenance/signing, CI release automation, per-package changelog strategy, and pre-1.0 semver/deprecation policy.
-- Ecosystem compatibility policy: packages are currently ESM-only and internal dependencies are lockstep-pinned to exact versions such as `0.1.0`.
+- Ecosystem compatibility policy is documented for `0.1.x`: packages are ESM-only and internal dependencies are lockstep-pinned to exact versions such as `0.1.0`. Changing to caret ranges, independent versioning, or dual ESM/CJS is a later compatibility decision.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
 - Production multi-tool-call continuation aggregation.
@@ -57,9 +138,10 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Implement M25: handle OpenRouter finish_reason=content_filter defensively in the
-OpenRouter example canonical stream, with user-safe terminal behavior and regression
-coverage. Do not expose provider raw filter details to normal UI state.
+Implement M28 release hardening from handover.md:
+add npm provenance/signing decisions, release automation shape, per-package
+changelog policy, and pre-1.0 semver/deprecation policy. Do not publish
+without human npm/legal approval and a confirmed public repository URL.
 ```
 
 ## Completed Milestones
@@ -87,24 +169,26 @@ coverage. Do not expose provider raw filter details to normal UI state.
 - M22 added `examples/openrouter-react`, a Vite + React app that consumes `@agent-ux/react`, reuses the existing OpenRouter/OpenAI-compatible canonical SSE server path, and has browser fixture coverage for React hook rendering of streamed canonical events.
 - M23 added OpenRouter reasoning event mapping, OpenRouter usage/provider metadata field coverage, empty length-finish defense, reasoning request policy types and OpenRouter request mapping, structured adapter reasoning capability declarations, and render-core raw/encrypted reasoning display safeguards.
 - M24 added `@agent-ux/vue` as a composables-only Vue wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, reactive policy projection, unsubscribe cleanup, timeline projection, and package dependency boundaries.
+- M25 added defensive OpenRouter `finish_reason=content_filter` terminal handling as `run.error code=MODEL_OUTPUT_FILTERED category=policy`, closes partial text before the terminal error, keeps safe provider metadata, and keeps provider raw filter details out of normal canonical/runtime/view-model state.
+- M26 added `@agent-ux/svelte` as a stores-only Svelte wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, readable policy projection, unsubscribe cleanup, timeline projection, and package dependency boundaries.
+- M27 cleared npm release metadata shape blockers for the eleven publishable packages by adding MIT license metadata and package-level `LICENSE` files, repository metadata with package directories, package-level README files, release metadata tests, and `docs/10_NPM_RELEASE.md` publish docs without publishing packages. README usage snippets are now checked against public exports. The hardcoded GitHub repository URL still fails public resolution and must be replaced or confirmed before actual publishing.
 
-Latest full verification:
+Latest verification:
 
 ```txt
 npm run check
-npm run pack:dry-run
-npm run publish:dry-run
 ```
 
 Result:
 
 ```txt
+build passed
 typecheck passed
-21 test files passed
-204 tests passed
-pack dry-run passed for ten publishable packages
-publish dry-run passed for ten publishable packages
+23 test files passed
+225 tests passed
 ```
+
+Latest release dry-runs remain from M27: `npm run pack:dry-run` and `npm run publish:dry-run` passed for the eleven publishable packages with README/LICENSE files.
 
 Latest live OpenRouter smoke before M23:
 
@@ -121,26 +205,30 @@ assistant text: Agent UX live smoke ok
 
 Core packages:
 
-- `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures, reasoning summary kind, and extended usage metadata.
+- `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures, additive reasoning delta/private events, reasoning summary kind, and extended usage metadata.
 - `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, writer helpers, client helper, EventSource-compatible GET resume metadata, browser message ingestion, seq gap buffering/recovery, transport/model stall detection, transport-stall reconnect, bounded reconnect attempts, and user-wait-aware model stall pausing for approval/capability attach states.
-- `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state.
-- `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection, and reasoning display policy that hides raw/encrypted summaries outside debug mode.
-- `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization, reasoning request policy types, and structured reasoning capability declarations.
-- `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, including OpenAI-compatible proxy error wrapper normalization.
+- `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state, streamed reasoning delta accumulation, and private reasoning continuation state.
+- `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection, and reasoning display policy for status/summary/thinking/debug with provider raw gated behind `showProviderRaw`.
+- `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization, reasoning request policy types, reasoning capture policy helpers, and structured reasoning capability declarations.
+- `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, OpenAI-compatible proxy error wrapper normalization, and OpenAI-compatible Chat Completions `delta.reasoning_content` debug capture.
 - `@agent-ux/adapters-anthropic`: Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, live bad-auth normalization, usage metadata, and raw/private reasoning-like field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/adapters-gemini`: GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, live Google status/reason error mapping, cumulative usage metadata, stable seq generation, and unknown/private provider field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/react`: hooks-only React wrapper proof exposing `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps React as a peer dependency.
 - `@agent-ux/vue`: composables-only Vue wrapper proof exposing `useAgentUXRuntime`, `useAgentUXState`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps Vue as a peer dependency.
+- `@agent-ux/svelte`: stores-only Svelte wrapper proof exposing `createAgentUXRuntime`, `createAgentUXStateStore`, `createAgentUXViewModelStore`, and `createAgentUXReplayStore`; depends on protocol/runtime/render-core only and keeps Svelte as a peer dependency.
 
 Release surface:
 
-- Publishable packages: `@agent-ux/protocol`, `@agent-ux/transport-sse`, `@agent-ux/runtime`, `@agent-ux/render-core`, `@agent-ux/adapters-core`, `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`, `@agent-ux/react`, and `@agent-ux/vue`.
-- Non-release private workspaces: repo root, `examples/openrouter-webui`, and historical placeholder `@agent-ux/adapters-langchain`.
+- Publishable packages: `@agent-ux/protocol`, `@agent-ux/transport-sse`, `@agent-ux/runtime`, `@agent-ux/render-core`, `@agent-ux/adapters-core`, `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`, `@agent-ux/react`, `@agent-ux/vue`, and `@agent-ux/svelte`.
+- Non-release private workspaces: repo root and `examples/openrouter-webui`.
 - `npm run build` emits ignored `dist/` artifacts for release packages.
-- `npm run pack:dry-run` and `npm run publish:dry-run` target only the ten publishable packages.
+- `npm run pack:dry-run` and `npm run publish:dry-run` target only the eleven publishable packages.
+- Each publishable package has `license: "MIT"`, package-level `README.md` and `LICENSE`, `repository.directory`, and `files: ["dist", "README.md", "LICENSE"]`.
+- The manual npm release process is documented in `docs/10_NPM_RELEASE.md`.
+- `.github/workflows/release-preflight.yml` runs `npm run check`, `npm run pack:dry-run`, and `npm run publish:dry-run` on pull requests, pushes to `main`, and manual dispatch; it does not publish packages.
 - Current release format is ESM-only. There is no CJS or dual-package build.
-- Internal `@agent-ux/*` dependencies are exact-version lockstep pins, not caret ranges. Keep this explicit or change it deliberately before publishing.
-- `@agent-ux/adapters-langchain` remains `private: true` and `0.0.0`; its internal dependency pins were bumped only to keep workspace install/lockfile resolution clean.
+- Internal `@agent-ux/*` dependencies are exact-version lockstep pins, not caret ranges. The `0.1.x` compatibility policy says consumers should upgrade the eleven public packages together.
+- There is no LangChain/LangGraph adapter workspace. Those frameworks remain orchestration event-flow references only, not provider adapter roadmap items.
 
 Example:
 
@@ -150,6 +238,7 @@ Example:
 - Server reads `OPENROUTER_API_KEY`; the key is ignored by Git and never sent to the browser. Reused examples can set `AGENT_UX_OPENROUTER_ENV_PATH` to point the shared server at their own `.env`.
 - OpenRouter Chat Completions SSE is parsed locally, normalized through adapter-core, streamed as canonical SSE, dispatched into runtime, and rendered through render-core.
 - OpenRouter Chat Completions reasoning fields are normalized to safe canonical `reasoning.*` lifecycle events; raw and encrypted provider reasoning details are never serialized into default user-visible state.
+- OpenRouter `finish_reason=content_filter` terminates as `run.error code=MODEL_OUTPUT_FILTERED category=policy`; safe provider metadata (`name`, `model`, `finishReason`) is retained, while provider raw refusal/native filter details are not serialized into normal canonical/runtime/view-model state.
 - The local demo tool approval path now sends the tool result back to OpenRouter and streams the final assistant answer.
 - The example test suite drives the demo tool UI through browser-level approval and verifies the final continuation answer renders.
 - The example test suite drives the capability tray UI through browser-level attach and verifies the final attached/detached state plus correlation metadata.
@@ -252,12 +341,10 @@ Do not treat these as implemented:
 - Anthropic or Gemini SDK usage. Anthropic and Gemini live fixtures are sanitized and replayed offline; automated tests do not make live network calls.
 - A real Anthropic or Gemini UI example. The React example uses OpenRouter/OpenAI-compatible streaming to validate React SDK DX because `@agent-ux/react` consumes runtime/render-core state, not provider-native streams.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
-- Svelte wrapper proof for `render-core`.
-- npm package publishing. Current state is `v0.1 kernel + publish-shape RC`, not an actual release candidate.
-- License metadata, repository metadata, package-level README strategy, publish docs, per-package changelog strategy, provenance/signing, and CI release automation.
+- npm package publishing. Current state is `v0.1 kernel + publish-shape RC`, not an actual npm release.
+- Per-package changelog strategy, provenance/signing, and CI release automation.
 - Dual ESM/CJS build. Release packages are ESM-only.
 - Written pre-1.0 semver/deprecation policy.
-- OpenRouter `finish_reason=content_filter` defensive terminal handling.
 - Production observability hooks for structured errors, metrics, or tracing.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
@@ -366,7 +453,7 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## M23 Plan — OpenRouter Reasoning + Field Coverage
 
-Status: implemented in M23. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the M25 recommendation near the top of this file.
+Status: M23 and the later M25 content-filter P2 item are implemented. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the M28 release hardening recommendation near the top of this file.
 
 Codex consult session: `019e301c-b146-7b53-8369-b08ad119a0a6` (saved at `.context/codex-session-id`; resume with `/codex` if more questions come up).
 
@@ -381,7 +468,7 @@ delta.reasoning, delta.reasoning_details              — every thinking model
 delta.annotations[type=url_citation]                  — :online web-search models
 delta.images                                          — image-output models
 delta.refusal, delta.audio                            — schema exists, not probed
-choice.finish_reason="length" / "content_filter"      — schema exists; SDK emits run.finished as success
+choice.finish_reason="length" / "content_filter"      — implemented in M23/M25
 choice.native_finish_reason, choice.logprobs          — debugging surface
 chunk.provider / system_fingerprint / service_tier    — provider identity
 usage.completion_tokens_details.reasoning_tokens      — protocol field exists, not plumbed
@@ -438,7 +525,7 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 **Error handling**:
 
 - `MODEL_OUTPUT_TRUNCATED` = new `RunErrorPayload.code`, reuse existing `category: "model"`. Do NOT add a new `RunErrorCategory`. Emit only when `finish_reason === "length"` AND output is empty/near-empty. Partial-but-useful length finishes get `run.finished` with `metadata.truncated: true` instead.
-- `MODEL_OUTPUT_FILTERED` = new code on `finish_reason === "content_filter"`, `category: "policy"`. (P2.)
+- `MODEL_OUTPUT_FILTERED` = new code on `finish_reason === "content_filter"`, `category: "policy"`. Implemented in M25 with safe provider metadata only; provider raw refusal/native filter details are not serialized into normal canonical/runtime/view-model state.
 
 **Lifecycle**: `reasoning.status` on start of any reasoning span; `reasoning.summary` only for `kind=summary` (provider-public summary) by default; `reasoning.finished` only if reasoning started. Encrypted-only models still get start→finished bracketing.
 
@@ -467,7 +554,7 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 **P2 — defer until a second request-owning adapter exists:**
 
 - `packages/adapters-openai / adapters-anthropic / adapters-gemini` request policy mapping (~80-150 LOC each). Only adapters that own requests, not pure stream normalizers.
-- `finish_reason=content_filter` → `run.error category=policy code=MODEL_OUTPUT_FILTERED`. Preserve `native_finish_reason`.
+- `finish_reason=content_filter` → `run.error category=policy code=MODEL_OUTPUT_FILTERED`. Implemented in M25; safe provider metadata is retained and provider raw refusal/native filter details stay out of normal canonical/runtime/view-model state.
 - OpenRouter annotations / images / audio / logprobs — these are NOT reasoning. Do not balloon scope.
 
 **Deferred entirely:**
@@ -497,8 +584,8 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 - Markdown renderer work.
 - npm publishing changes.
 - Reusable tool registry / runtime APIs.
-- Vue wrapper proof (completed in M24). Svelte wrapper proof remains deferred.
+- Vue wrapper proof (completed in M24). Svelte wrapper proof (completed in M26).
 
 ### Historical resume note
 
-M23 and M24 have been implemented and verified with `npm run check`. Do not resume by starting P0 again; use the recommended M25 goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.
+M23, M24, M25, M26, M27, and the reasoning/CoT policy refinement have been implemented and verified with `npm run check`. Do not resume by starting M23 P0 again; use the recommended M28 release hardening goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.

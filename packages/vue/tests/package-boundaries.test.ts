@@ -32,8 +32,9 @@ describe("@agent-ux/vue package boundaries", () => {
       "svelte",
       "@agent-ux/react",
       "@agent-ux/vue",
+      "@agent-ux/svelte",
     ]);
-    const frameworkPackages = new Set(["react", "vue"]);
+    const frameworkPackages = new Set(["react", "vue", "svelte"]);
     const corePackages = readdirPackageNames().filter((name) => !frameworkPackages.has(name));
 
     for (const packageName of corePackages) {

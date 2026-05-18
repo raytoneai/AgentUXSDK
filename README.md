@@ -12,6 +12,7 @@ Framework-neutral SDK primitives for streaming agent interfaces. The SDK normali
 - `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`: provider stream normalizers.
 - `@agent-ux/react`: hooks-only React wrapper over runtime and render-core.
 - `@agent-ux/vue`: composables-only Vue wrapper over runtime and render-core.
+- `@agent-ux/svelte`: stores-only Svelte wrapper over runtime and render-core.
 
 ## Install
 
@@ -82,4 +83,6 @@ npm run publish:dry-run
 
 `npm run build` emits package `dist/` directories. They are ignored by git and are produced before checks and publish dry-runs.
 
-The historical `@agent-ux/adapters-langchain` workspace remains private. LangChain/LangGraph are orchestration event-flow references only; they are not LLM providers and are not roadmap integration targets.
+Release metadata and the manual npm publish path are documented in [docs/10_NPM_RELEASE.md](./docs/10_NPM_RELEASE.md).
+
+There is no LangChain/LangGraph adapter package in this SDK. LangChain/LangGraph are orchestration event-flow references only; they are not LLM providers and are not roadmap integration targets.

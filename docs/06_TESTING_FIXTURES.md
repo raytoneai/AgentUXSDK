@@ -51,6 +51,7 @@ fixtures/
     code-block-stream.events.jsonl
     duplicate-seq.events.jsonl
     missing-seq-gap.events.jsonl
+    reasoning-policy.events.jsonl
   client-events/
     tool-approval-submitted.json
   ui-artifacts/
@@ -59,7 +60,7 @@ fixtures/
     openai-basic.chunks.jsonl
     anthropic-tool.chunks.jsonl
     gemini-function-call.chunks.jsonl
-    langchain-updates.chunks.jsonl
+    orchestration-updates.chunks.jsonl
 ```
 
 如果暂时不想创建真实 fixture 文件，可以先把样例写在测试内，但一旦超过 20 行，应移动到 fixture。
@@ -144,7 +145,10 @@ data: {"protocol":"agent-ux","version":"0.1","id":"evt_2","runId":"run_1","seq":
 - text chunk normalization。
 - partial tool args normalization。
 - tool id stable。
-- reasoning 不泄露 raw CoT。
+- reasoning 不泄露 raw CoT：`summary` mode 不显示 `debug_raw` / legacy `raw`。
+- provider-sanctioned thinking 可在 `thinking` mode 显示，但 provider raw 仍需 debug opt-in。
+- opaque continuation fixture 不进入 view model。
+- LM Studio/vLLM `reasoning_content` fixture 只有 capture/includeProviderRaw 开启时进入 canonical debug reasoning。
 - provider error normalization。
 - usage mapping。
 

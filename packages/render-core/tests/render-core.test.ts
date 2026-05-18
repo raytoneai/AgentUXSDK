@@ -374,7 +374,7 @@ describe("Agent UX render-core view model", () => {
     });
   });
 
-  it("hides raw and encrypted reasoning summaries unless debug policy is explicit", () => {
+  it("hides provider raw reasoning unless debug policy and raw display are explicit", () => {
     const state = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), {}),
       agentUXEventBuilders.reasoningStatus(meta(2), {
@@ -382,10 +382,11 @@ describe("Agent UX render-core view model", () => {
         status: "thinking",
         label: "Reasoning",
       }),
-      agentUXEventBuilders.reasoningSummary(meta(3), {
+      agentUXEventBuilders.reasoningDelta(meta(3), {
         reasoningId: "rsn_raw",
-        summary: "private raw chain of thought",
-        kind: "raw",
+        delta: "private raw chain of thought",
+        kind: "debug_raw",
+        providerRaw: true,
       }),
       agentUXEventBuilders.reasoningStatus(meta(4), {
         reasoningId: "rsn_public",
@@ -405,6 +406,9 @@ describe("Agent UX render-core view model", () => {
     const debugItems = createAgentUXViewModel(state, {
       policy: { reasoning: { show: "debug" } },
     }).timeline.filter((item) => item.kind === "reasoning");
+    const rawDebugItems = createAgentUXViewModel(state, {
+      policy: { reasoning: { show: "debug", showProviderRaw: true } },
+    }).timeline.filter((item) => item.kind === "reasoning");
 
     expect(summaryItems).toEqual([
       expect.objectContaining({
@@ -419,6 +423,16 @@ describe("Agent UX render-core view model", () => {
     expect(debugItems).toEqual([
       expect.objectContaining({
         id: "rsn_raw",
+        summary: undefined,
+      }),
+      expect.objectContaining({
+        id: "rsn_public",
+        summary: "Public reasoning summary.",
+      }),
+    ]);
+    expect(rawDebugItems).toEqual([
+      expect.objectContaining({
+        id: "rsn_raw",
         summary: "private raw chain of thought",
       }),
       expect.objectContaining({
@@ -426,6 +440,30 @@ describe("Agent UX render-core view model", () => {
         summary: "Public reasoning summary.",
       }),
     ]);
+  });
+
+  it("shows provider-sanctioned thinking only in thinking or debug mode", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningDelta(meta(2), {
+        reasoningId: "rsn_thinking",
+        kind: "thinking",
+        delta: "Provider-sanctioned thinking.",
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(state, {
+      policy: { reasoning: { show: "summary" } },
+    }).timeline[0]).toMatchObject({
+      kind: "reasoning",
+      summary: undefined,
+    });
+    expect(createAgentUXViewModel(state, {
+      policy: { reasoning: { show: "thinking" } },
+    }).timeline[0]).toMatchObject({
+      kind: "reasoning",
+      summary: "Provider-sanctioned thinking.",
+    });
   });
 
   it("does not synthesize stalled status without runtime state support", () => {

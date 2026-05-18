@@ -165,6 +165,8 @@ MVP 不要求真实 API 调用。
 - mock chunks 可以转成标准 AgentUXEvent。
 - partial JSON tool args 可以聚合。
 - raw reasoning 不输出 user visibility。
+- local/vLLM/LM Studio `reasoning_content` 只在 explicit debug capture 下输出，并标记 provider raw。
+- encrypted/signature/redacted reasoning 不进入普通 view model。
 - provider error 规范化。
 
 Codex 指令：
@@ -230,9 +232,9 @@ Read Agent.md and the package APIs. Build a minimal example app that uses a fake
 
 修正：真实 text 立即保存，visibleText 慢慢显示。
 
-错误：把 raw reasoning 展示出来。
+错误：把 raw reasoning 当作普通 summary 展示出来。
 
-修正：只展示 status 和 summary。
+修正：拆分 request/capture/display/persistence；普通 UI 只展示 status、provider-public summary 或显式允许的 provider-sanctioned thinking。Provider raw thinking 只允许 debug opt-in，opaque continuation 永不渲染。
 
 错误：看到 LangChain/LangGraph stream docs 后，把它当成下一个 provider adapter 目标。
 

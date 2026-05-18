@@ -16,10 +16,13 @@
 
 ## Render policy
 
+当前实现的 reasoning `show` 支持 `"never" | "status" | "summary" | "thinking" | "debug"`，并用 `showProviderRaw` 控制 debug raw provider thinking 是否可见。
+
 ```ts
 export type AgentUXRenderPolicy = {
   reasoning: {
-    show: "never" | "status" | "summary" | "debug";
+    show: "never" | "status" | "summary" | "thinking" | "debug";
+    showProviderRaw: boolean;
     defaultOpenWhileRunning: boolean;
     collapseWhenDone: boolean;
     collapseDelayMs?: number;
@@ -54,6 +57,7 @@ export type AgentUXRenderPolicy = {
 export const defaultRenderPolicy: AgentUXRenderPolicy = {
   reasoning: {
     show: "status",
+    showProviderRaw: false,
     defaultOpenWhileRunning: true,
     collapseWhenDone: true,
     collapseDelayMs: 800,
@@ -111,9 +115,18 @@ export type AgentUXTimelineItem =
 
 - 运行中显示一行状态，例如“正在分析问题”。
 - 有 summary 时显示 summary。
+- `show = "thinking"` 可以展示 provider-sanctioned thinking 或 summarized thinking，但仍不展示 provider raw。
 - finished 后自动折叠。
-- 不展示 raw chain-of-thought。
-- debug mode 可以显示更详细的 adapter/debug 信息，但仍不展示隐藏 CoT。
+- 不默认展示 raw chain-of-thought。
+- debug mode 只有在 `showProviderRaw = true` 且事件被标记为 provider raw/debug raw 时，才可以显示 LM Studio/vLLM 等本地模型返回的 raw-ish reasoning。
+- opaque continuation，例如 encrypted reasoning content、signature、redacted thinking，永远不进入普通 timeline。
+
+Policy 边界：
+
+- UI display policy 不能让未捕获的 raw thinking “重新出现”；capture 是 server/adapter 边界。
+- `summary` 模式只展示 provider-public summary。
+- `thinking` 模式可以展示 provider-sanctioned thinking。
+- `debug` 模式可以展示 developer/debug 信息；provider raw 还需要 `showProviderRaw = true`。
 
 ## Tool UX
 

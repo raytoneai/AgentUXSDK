@@ -13,6 +13,8 @@ import {
   type CapabilitySuggestedPayload,
   type HeartbeatPayload,
   type ReasoningFinishedPayload,
+  type ReasoningDeltaPayload,
+  type ReasoningPrivatePayload,
   type ReasoningStatusPayload,
   type ReasoningSummaryPayload,
   type RunErrorPayload,
@@ -105,6 +107,16 @@ export const createReasoningSummaryEvent = (
   meta: AgentUXEventBuilderMeta,
   payload: ReasoningSummaryPayload,
 ) => buildAgentUXEvent("reasoning.summary", meta, payload);
+
+export const createReasoningDeltaEvent = (
+  meta: AgentUXEventBuilderMeta,
+  payload: ReasoningDeltaPayload,
+) => buildAgentUXEvent("reasoning.delta", meta, payload);
+
+export const createReasoningPrivateEvent = (
+  meta: AgentUXEventBuilderMeta,
+  payload: ReasoningPrivatePayload,
+) => buildAgentUXEvent("reasoning.private", meta, payload);
 
 export const createReasoningFinishedEvent = (
   meta: AgentUXEventBuilderMeta,
@@ -203,6 +215,8 @@ export const agentUXEventBuilders = {
   textFinished: createTextFinishedEvent,
   reasoningStatus: createReasoningStatusEvent,
   reasoningSummary: createReasoningSummaryEvent,
+  reasoningDelta: createReasoningDeltaEvent,
+  reasoningPrivate: createReasoningPrivateEvent,
   reasoningFinished: createReasoningFinishedEvent,
   toolCallStarted: createToolCallStartedEvent,
   toolCallArgsDelta: createToolCallArgsDeltaEvent,

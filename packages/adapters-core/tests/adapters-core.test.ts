@@ -15,6 +15,7 @@ import {
   parseBufferedToolCallArgs,
   assertReasoningRequestPolicySupported,
   isReasoningRequestPolicySupported,
+  shouldCaptureProviderRawReasoning,
   usageFromTokenCounts,
   type AgentUXAdapter,
   type AgentUXAdapterCapabilities,
@@ -171,6 +172,19 @@ describe("adapter core", () => {
       mode: "budget",
       budget: { maxReasoningTokens: 512 },
     }, effortOnly)).toThrow(/does not support budget reasoning control/);
+  });
+
+  it("requires explicit capture policy before provider raw reasoning can enter events", () => {
+    expect(shouldCaptureProviderRawReasoning()).toBe(false);
+    expect(shouldCaptureProviderRawReasoning({ request: "thinking" })).toBe(false);
+    expect(shouldCaptureProviderRawReasoning({
+      request: "thinking",
+      includeProviderRaw: true,
+    })).toBe(true);
+    expect(shouldCaptureProviderRawReasoning({
+      request: "off",
+      includeProviderRaw: true,
+    })).toBe(false);
   });
 
   it("normalizes recorded mock chunks into canonical Agent UX events", async () => {

@@ -1,0 +1,37 @@
+name: Release preflight
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-preflight:
+    name: Check release shape
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build, typecheck, and test
+        run: npm run check
+
+      - name: Verify package tarballs
+        run: npm run pack:dry-run
+
+      - name: Verify publish metadata without publishing
+        run: npm run publish:dry-run

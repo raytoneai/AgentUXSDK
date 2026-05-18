@@ -7,8 +7,10 @@ import {
   normalizeAgentUXAdapterError,
   normalizeAgentUXAdapterInput,
   parseBufferedToolCallArgs,
+  shouldCaptureProviderRawReasoning,
   usageFromTokenCounts,
   type AgentUXNormalizedAdapterChunk,
+  type ReasoningCapturePolicy,
 } from "@agent-ux/adapters-core";
 import type { RunErrorCategory } from "@agent-ux/protocol";
 
@@ -99,6 +101,17 @@ type OpenAIStreamRecord = {
   [key: string]: unknown;
 };
 
+type OpenAICompatibleChatChunk = {
+  choices: Array<{
+    delta?: {
+      role?: string;
+      content?: string;
+      reasoning_content?: string;
+    };
+    finish_reason?: string | null;
+  }>;
+};
+
 export const openAIAdapterCapabilities: AgentUXAdapterCapabilities = {
   ...emptyAgentUXAdapterCapabilities,
   textStreaming: true,
@@ -113,20 +126,69 @@ export const openAIAdapter = defineAgentUXAdapter<AgentUXAdapterInput<unknown>>(
   name: "openai",
   capabilities: openAIAdapterCapabilities,
   async *toAgentUXEvents(input, context) {
-    yield* normalizeAgentUXAdapterChunks(toOpenAINormalizedAdapterChunks(input), context);
+    yield* normalizeAgentUXAdapterChunks(
+      toOpenAINormalizedAdapterChunks(input, context.reasoning?.capture),
+      context,
+    );
   },
 });
 
 export async function* toOpenAINormalizedAdapterChunks(
   input: AgentUXAdapterInput<unknown>,
+  reasoningCapture?: ReasoningCapturePolicy,
 ): AsyncIterable<AgentUXNormalizedAdapterChunk> {
   const toolArgsById = new Map<string, string>();
   const reasoningSummaryById = new Map<string, string>();
+  let openAICompatibleReasoningStarted = false;
 
   for await (const rawChunk of normalizeAgentUXAdapterInput(input)) {
     const proxyError = openAIProxyError(rawChunk);
     if (proxyError) {
       yield openAIErrorChunk(proxyError.error, proxyError.raw);
+      continue;
+    }
+
+    const chatChunk = openAICompatibleChatChunk(rawChunk);
+    if (chatChunk) {
+      for (const choice of chatChunk.choices) {
+        const reasoningDelta = choice.delta?.reasoning_content;
+        if (reasoningDelta && shouldCaptureProviderRawReasoning(reasoningCapture)) {
+          if (!openAICompatibleReasoningStarted) {
+            openAICompatibleReasoningStarted = true;
+            yield {
+              type: "reasoning.status",
+              payload: {
+                reasoningId: "rsn_openai_compatible",
+                status: "thinking",
+                label: "Reasoning",
+              },
+            };
+          }
+
+          yield {
+            type: "reasoning.delta",
+            payload: {
+              reasoningId: "rsn_openai_compatible",
+              kind: "debug_raw",
+              delta: reasoningDelta,
+              providerRaw: true,
+              format: "plain",
+            },
+          };
+        }
+
+        const contentDelta = choice.delta?.content;
+        if (contentDelta) {
+          yield {
+            type: "text.delta",
+            messageId: "msg_openai_compatible",
+            payload: {
+              textId: "txt_openai_compatible",
+              delta: contentDelta,
+            },
+          };
+        }
+      }
       continue;
     }
 
@@ -478,6 +540,48 @@ function stableItemId(prefix: string, itemId: string | undefined): string {
 
 function isOpenAIStreamRecord(value: unknown): value is OpenAIStreamRecord {
   return isRecord(value) && typeof value.type === "string";
+}
+
+function openAICompatibleChatChunk(value: unknown): OpenAICompatibleChatChunk | undefined {
+  if (!isRecord(value) || typeof value.type === "string" || !Array.isArray(value.choices)) {
+    return undefined;
+  }
+
+  const choices = value.choices.filter(isOpenAICompatibleChoice);
+  return choices.length > 0 ? { choices } : undefined;
+}
+
+function isOpenAICompatibleChoice(
+  value: unknown,
+): value is OpenAICompatibleChatChunk["choices"][number] {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  const delta = value.delta;
+  if (delta !== undefined && !isRecord(delta)) {
+    return false;
+  }
+
+  return (
+    isOpenAICompatibleDelta(delta) ||
+    value.finish_reason === null ||
+    typeof value.finish_reason === "string"
+  );
+}
+
+function isOpenAICompatibleDelta(value: unknown): value is NonNullable<
+  OpenAICompatibleChatChunk["choices"][number]["delta"]
+> {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  return (
+    typeof value.role === "string" ||
+    typeof value.content === "string" ||
+    typeof value.reasoning_content === "string"
+  );
 }
 
 function isKnownOpenAIStreamChunk(value: OpenAIStreamRecord): value is OpenAIKnownResponseStreamChunk {

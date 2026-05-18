@@ -114,6 +114,26 @@ const builderCases: BuilderCase[] = [
       }),
   },
   {
+    type: "reasoning.delta",
+    build: (meta) =>
+      agentUXEventBuilders.reasoningDelta(meta, {
+        reasoningId: "rsn_1",
+        delta: "Provider-sanctioned thinking.",
+        kind: "thinking",
+        format: "plain",
+      }),
+  },
+  {
+    type: "reasoning.private",
+    build: (meta) =>
+      agentUXEventBuilders.reasoningPrivate(meta, {
+        reasoningId: "rsn_1",
+        kind: "encrypted",
+        value: "opaque-continuation",
+        provider: "openai",
+      }),
+  },
+  {
     type: "reasoning.finished",
     build: (meta) =>
       agentUXEventBuilders.reasoningFinished(meta, {

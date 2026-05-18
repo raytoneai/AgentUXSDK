@@ -24,6 +24,8 @@ LangChain/LangGraph 可以作为参考，因为它们把 agent 运行时 UI 关�
 | graph node or agent step | `step.started` / `step.finished` |
 | streamed assistant text | `text.started` / `text.delta` / `text.finished` |
 | reasoning status or public summary | `reasoning.status` / `reasoning.summary` / `reasoning.finished` |
+| streamed reasoning / thinking parts | `reasoning.delta` with kind `summary` / `thinking` / `debug_raw` |
+| encrypted/signature/redacted continuation | `reasoning.private`, never rendered |
 | tool call request | `tool.call.started` / `tool.call.args.delta` / `tool.call.awaiting_approval` |
 | tool execution | `tool.call.running` / `tool.call.progress` / `tool.call.result` / `tool.call.error` / `tool.call.finished` |
 | full state projection | `state.snapshot` |

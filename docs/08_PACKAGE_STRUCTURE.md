@@ -81,6 +81,10 @@ agent-ux-sdk/
       src/
         index.ts
       tests/
+    svelte/
+      src/
+        index.ts
+      tests/
   examples/
     fake-agent-sse/
     minimal-headless/
@@ -214,7 +218,7 @@ agent-ux-sdk/
 - renderer。
 - frontend framework。
 
-不要新增或继续实现 `@agent-ux/adapters-langchain`。如果仓库里存在历史占位目录，它不代表推荐路线或下一阶段目标。LangChain/LangGraph 是 agent framework / orchestration 参照，不是 LLM provider；相关工作仅限协议审计或 example/harness 语义对照，不进入 provider adapter 默认包结构。
+不要新增或继续实现 `@agent-ux/adapters-langchain`。仓库不保留 LangChain/LangGraph adapter 占位包，避免它看起来像默认路线或下一阶段目标。LangChain/LangGraph 是 agent framework / orchestration 参照，不是 LLM provider；相关工作仅限协议审计或 example/harness 语义对照，不进入 provider adapter 默认包结构。
 
 ### `@agent-ux/react`
 
@@ -264,6 +268,30 @@ peer dependency：
 - examples。
 - Nuxt/Vercel/runtime-specific framework APIs。
 
+### `@agent-ux/svelte`
+
+负责：
+
+- Svelte stores for runtime ownership, runtime subscription, replay, and render-core view model projection.
+- framework proof that renderer wrappers consume stable runtime/render-core state instead of transport or provider streams.
+
+依赖：
+
+- `@agent-ux/protocol`
+- `@agent-ux/runtime`
+- `@agent-ux/render-core`
+
+peer dependency：
+
+- `svelte`
+
+不能依赖：
+
+- SSE transport。
+- provider adapters。
+- examples。
+- SvelteKit/Vercel/runtime-specific framework APIs。
+
 ## Dependency rule
 
 依赖方向只能向下：
@@ -275,6 +303,7 @@ runtime → protocol
 render-core → runtime + protocol
 react → render-core + runtime + protocol
 vue → render-core + runtime + protocol
+svelte → render-core + runtime + protocol
 examples → any package
 ```
 
@@ -290,6 +319,8 @@ react → transport-sse
 react → provider adapters
 vue → transport-sse
 vue → provider adapters
+svelte → transport-sse
+svelte → provider adapters
 core packages → examples
 ```
 
@@ -332,6 +363,17 @@ export * from "./parse";
 协议 version 是事件协议版本，不等于 npm package version。
 
 不要因为 npm patch 升级就修改 event `version`。
+
+## Release metadata
+
+Every publishable package must carry enough npm metadata to stand alone on the registry:
+
+- `license: "MIT"` and a package-level `LICENSE`.
+- `repository.type`, `repository.url`, and package-specific `repository.directory`.
+- `files: ["dist", "README.md", "LICENSE"]`.
+- A package-level `README.md` that names the package, shows the install command, and states the package boundary.
+
+The root README can explain the whole SDK, but npm package pages must not depend on it for package-specific context.
 
 ## 示例约束
 

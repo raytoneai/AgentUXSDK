@@ -53,6 +53,10 @@ const toolFixturePath = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "fixtures/openrouter-tool-call.sse",
 );
+const contentFilterFixturePath = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixtures/openrouter-content-filter.sse",
+);
 const toolContinuationFixturePath = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "fixtures/openrouter-tool-continuation.sse",
@@ -84,6 +88,12 @@ async function loadFixtureChunks() {
 async function loadToolFixtureChunks() {
   return collect(parseOpenRouterChatCompletionSSE(
     stringToAsyncChunks(readFileSync(toolFixturePath, "utf8")),
+  ));
+}
+
+async function loadContentFilterFixtureChunks() {
+  return collect(parseOpenRouterChatCompletionSSE(
+    stringToAsyncChunks(readFileSync(contentFilterFixturePath, "utf8")),
   ));
 }
 
@@ -331,6 +341,54 @@ describe("openrouter-webui example", () => {
           finishReason: "length",
         },
       },
+    });
+  });
+
+  it("treats content-filter finishes as safe policy errors without raw provider details", async () => {
+    const events = await collect(streamOpenRouterAgentUXEvents(
+      await loadContentFilterFixtureChunks(),
+      {
+        runId: "run_content_filter",
+        now: () => 1760000200000,
+      },
+      {
+        model: DEFAULT_OPENROUTER_MODEL,
+      },
+    ));
+    const runtime = createAgentUXRuntime();
+    runtime.dispatchMany(events);
+    const viewModel = createAgentUXViewModel(runtime.getState());
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "text.started",
+      "text.delta",
+      "text.finished",
+      "run.error",
+    ]);
+    expect(events.at(-1)?.payload).toMatchObject({
+      code: "MODEL_OUTPUT_FILTERED",
+      category: "policy",
+      retryable: false,
+      userMessage: "The model response was blocked by a content policy.",
+      developerMessage: "OpenRouter returned finish_reason=content_filter.",
+      metadata: {
+        provider: {
+          name: "openrouter",
+          model: DEFAULT_OPENROUTER_MODEL,
+          finishReason: "content_filter",
+        },
+      },
+    });
+    expect(JSON.stringify(events)).not.toContain("provider raw moderation detail");
+    expect(JSON.stringify(events)).not.toContain("safety:secret_policy_code");
+    expect(JSON.stringify(runtime.getState())).not.toContain("provider raw moderation detail");
+    expect(JSON.stringify(runtime.getState())).not.toContain("safety:secret_policy_code");
+    expect(JSON.stringify(viewModel)).not.toContain("safety:secret_policy_code");
+    expect(viewModel.errors[0]).toMatchObject({
+      kind: "error",
+      message: "The model response was blocked by a content policy.",
+      code: "MODEL_OUTPUT_FILTERED",
     });
   });
 

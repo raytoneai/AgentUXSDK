@@ -5,6 +5,8 @@ import {
   type AgentUXEventType,
   type AgentUXPayloadMetadata,
   type ReasoningSummaryKind,
+  type ReasoningDeltaKind,
+  type ReasoningPrivateKind,
   type AgentUXUsage,
   type AgentUXValidationIssue,
   type AgentUXVisibility,
@@ -120,11 +122,21 @@ export type AgentUXReasoningState = {
   status: "thinking" | "planning" | "checking" | "using_tools" | "summarizing" | "done";
   label?: string;
   summary?: string;
-  summaryKind?: ReasoningSummaryKind;
+  summaryKind?: ReasoningSummaryKind | ReasoningDeltaKind;
+  providerRaw?: boolean;
+  privateContinuations?: AgentUXReasoningPrivateContinuationState[];
   collapsed: boolean;
   startedAt: number;
   updatedAt: number;
   finishedAt?: number;
+  visibility?: AgentUXVisibility;
+};
+
+export type AgentUXReasoningPrivateContinuationState = {
+  kind: ReasoningPrivateKind;
+  value: string;
+  provider?: string;
+  createdAt: number;
   visibility?: AgentUXVisibility;
 };
 
@@ -608,6 +620,10 @@ function reduceRunEvent(
       return stampRun(upsertReasoningStatus(run, event), event);
     case "reasoning.summary":
       return stampRun(upsertReasoningSummary(run, event), event);
+    case "reasoning.delta":
+      return stampRun(upsertReasoningDelta(run, event), event);
+    case "reasoning.private":
+      return stampRun(upsertReasoningPrivate(run, event), event);
     case "reasoning.finished":
       return stampRun(upsertReasoningFinished(run, event, policy), event);
     case "tool.call.started":
@@ -809,6 +825,8 @@ function upsertReasoningStatus(
     label: event.payload.label ?? existing?.label,
     summary: existing?.summary,
     summaryKind: existing?.summaryKind,
+    providerRaw: existing?.providerRaw,
+    privateContinuations: existing?.privateContinuations,
     collapsed: event.payload.status === "done" ? (existing?.collapsed ?? true) : false,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,
@@ -834,6 +852,69 @@ function upsertReasoningSummary(
     label: existing?.label,
     summary: event.payload.summary,
     summaryKind: event.payload.kind ?? "summary",
+    providerRaw: existing?.providerRaw ?? event.payload.kind === "raw",
+    privateContinuations: existing?.privateContinuations,
+    collapsed: existing?.collapsed ?? false,
+    startedAt: existing?.startedAt ?? event.ts,
+    updatedAt: event.ts,
+    finishedAt: existing?.finishedAt,
+    ...visibilityProperty(mergeVisibility(existing?.visibility, event.visibility)),
+  };
+
+  return {
+    ...run,
+    updatedAt: event.ts,
+    reasoning: { ...run.reasoning, [reasoning.reasoningId]: reasoning },
+  };
+}
+
+function upsertReasoningDelta(
+  run: AgentUXRunState,
+  event: Extract<AgentUXEvent, { type: "reasoning.delta" }>,
+): AgentUXRunState {
+  const existing = run.reasoning[event.payload.reasoningId];
+  const reasoning: AgentUXReasoningState = {
+    reasoningId: event.payload.reasoningId,
+    status: existing?.status ?? "thinking",
+    label: existing?.label,
+    summary: `${existing?.summary ?? ""}${event.payload.delta}`,
+    summaryKind: event.payload.kind,
+    providerRaw: (existing?.providerRaw ?? false) || event.payload.providerRaw === true,
+    privateContinuations: existing?.privateContinuations,
+    collapsed: existing?.collapsed ?? false,
+    startedAt: existing?.startedAt ?? event.ts,
+    updatedAt: event.ts,
+    finishedAt: existing?.finishedAt,
+    ...visibilityProperty(mergeVisibility(existing?.visibility, event.visibility)),
+  };
+
+  return {
+    ...run,
+    updatedAt: event.ts,
+    reasoning: { ...run.reasoning, [reasoning.reasoningId]: reasoning },
+  };
+}
+
+function upsertReasoningPrivate(
+  run: AgentUXRunState,
+  event: Extract<AgentUXEvent, { type: "reasoning.private" }>,
+): AgentUXRunState {
+  const existing = run.reasoning[event.payload.reasoningId];
+  const continuation: AgentUXReasoningPrivateContinuationState = {
+    kind: event.payload.kind,
+    value: event.payload.value,
+    provider: event.payload.provider,
+    createdAt: event.ts,
+    ...visibilityProperty(event.visibility),
+  };
+  const reasoning: AgentUXReasoningState = {
+    reasoningId: event.payload.reasoningId,
+    status: existing?.status ?? "thinking",
+    label: existing?.label,
+    summary: existing?.summary,
+    summaryKind: existing?.summaryKind,
+    providerRaw: existing?.providerRaw,
+    privateContinuations: [...(existing?.privateContinuations ?? []), continuation],
     collapsed: existing?.collapsed ?? false,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,
@@ -860,6 +941,8 @@ function upsertReasoningFinished(
     label: existing?.label,
     summary: existing?.summary,
     summaryKind: existing?.summaryKind,
+    providerRaw: existing?.providerRaw,
+    privateContinuations: existing?.privateContinuations,
     collapsed: event.payload.collapsedByDefault ?? policy.collapseReasoningAfterFinish,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,

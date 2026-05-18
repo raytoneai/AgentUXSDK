@@ -207,4 +207,66 @@ describe("OpenAI adapter", () => {
         summary: "Ready",
       });
   });
+
+  it("captures OpenAI-compatible reasoning_content only behind explicit debug capture", async () => {
+    const chunks = [
+      { choices: [{ delta: { role: "assistant" } }] },
+      { choices: [{ delta: { reasoning_content: "local raw " } }] },
+      { choices: [{ delta: { reasoning_content: "thinking" } }] },
+      { choices: [{ delta: { content: "answer: 399" } }] },
+      { choices: [{ delta: {}, finish_reason: "stop" }] },
+    ];
+
+    const defaultEvents = await collectAgentUXAdapterEvents(
+      openAIAdapter.toAgentUXEvents(chunks, {
+        runId: "run_openai_compatible_default",
+        now: () => 1760000070000,
+      }),
+    );
+    const debugEvents = await collectAgentUXAdapterEvents(
+      openAIAdapter.toAgentUXEvents(chunks, {
+        runId: "run_openai_compatible_debug",
+        now: () => 1760000070000,
+        reasoning: {
+          capture: {
+            request: "thinking",
+            includeProviderRaw: true,
+          },
+        },
+      }),
+    );
+
+    expect(defaultEvents.map((event) => event.type)).toEqual([
+      "run.started",
+      "text.started",
+      "text.delta",
+    ]);
+    expect(JSON.stringify(defaultEvents)).not.toContain("local raw thinking");
+    expect(debugEvents.map((event) => event.type)).toEqual([
+      "run.started",
+      "reasoning.status",
+      "reasoning.delta",
+      "reasoning.delta",
+      "text.started",
+      "text.delta",
+    ]);
+    expect(debugEvents.filter((event) => event.type === "reasoning.delta").map((event) => event.payload))
+      .toEqual([
+        {
+          reasoningId: "rsn_openai_compatible",
+          kind: "debug_raw",
+          delta: "local raw ",
+          providerRaw: true,
+          format: "plain",
+        },
+        {
+          reasoningId: "rsn_openai_compatible",
+          kind: "debug_raw",
+          delta: "thinking",
+          providerRaw: true,
+          format: "plain",
+        },
+      ]);
+    expect(debugEvents.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+  });
 });

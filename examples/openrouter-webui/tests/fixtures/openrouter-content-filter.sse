@@ -1,0 +1,6 @@
+data: {"id":"chatcmpl_content_filter","model":"deepseek/deepseek-v4-flash","provider":"test-provider","choices":[{"index":0,"delta":{"content":"Partial safe intro."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_content_filter","model":"deepseek/deepseek-v4-flash","provider":"test-provider","choices":[{"index":0,"delta":{"refusal":"provider raw moderation detail should not surface"},"finish_reason":"content_filter","native_finish_reason":"safety:secret_policy_code"}]}
+
+data: [DONE]
+

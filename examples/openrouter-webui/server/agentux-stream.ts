@@ -219,6 +219,27 @@ export async function* toOpenRouterNormalizedAdapterChunks(
       return;
     }
 
+    if (finishState.finishReason === "content_filter") {
+      yield {
+        type: "run.error",
+        payload: {
+          code: "MODEL_OUTPUT_FILTERED",
+          category: "policy",
+          retryable: false,
+          userMessage: "The model response was blocked by a content policy.",
+          developerMessage: "OpenRouter returned finish_reason=content_filter.",
+          metadata: {
+            provider: {
+              name: "openrouter",
+              model: finishState.model ?? options.model,
+              finishReason: "content_filter",
+            },
+          },
+        },
+      };
+      return;
+    }
+
     if (!awaitingApproval) {
       yield {
         type: "run.finished",

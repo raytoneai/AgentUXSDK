@@ -20,6 +20,9 @@ const capabilityFilesystemFixturePath = fileURLToPath(
 const capabilityGithubFixturePath = fileURLToPath(
   new URL("../../../fixtures/events/capability-github.events.jsonl", import.meta.url),
 );
+const reasoningPolicyFixturePath = fileURLToPath(
+  new URL("../../../fixtures/events/reasoning-policy.events.jsonl", import.meta.url),
+);
 
 const meta: AgentUXEventBuilderMeta = {
   id: "evt_1",
@@ -121,6 +124,67 @@ describe("validateAgentUXEvent", () => {
 
     expect(validateAgentUXEvent(reasoning)).toEqual({ ok: true, event: reasoning });
     expect(validateAgentUXEvent(finished)).toEqual({ ok: true, event: finished });
+  });
+
+  it("accepts reasoning delta and private continuation events", () => {
+    const delta = agentUXEventBuilders.reasoningDelta(meta, {
+      reasoningId: "rsn_validation",
+      kind: "debug_raw",
+      delta: "provider raw thinking",
+      providerRaw: true,
+      format: "plain",
+    });
+    const privateEvent = agentUXEventBuilders.reasoningPrivate(meta, {
+      reasoningId: "rsn_validation",
+      kind: "signature",
+      value: "opaque-signature",
+      provider: "anthropic",
+    });
+
+    expect(validateAgentUXEvent(delta)).toEqual({ ok: true, event: delta });
+    expect(validateAgentUXEvent(privateEvent)).toEqual({ ok: true, event: privateEvent });
+  });
+
+  it("rejects invalid reasoning delta and private continuation shapes", () => {
+    const delta = agentUXEventBuilders.reasoningDelta(meta, {
+      reasoningId: "rsn_validation",
+      kind: "summary",
+      delta: "safe summary",
+    });
+    const privateEvent = agentUXEventBuilders.reasoningPrivate(meta, {
+      reasoningId: "rsn_validation",
+      kind: "encrypted",
+      value: "opaque",
+    });
+
+    expect(validateAgentUXEvent({
+      ...delta,
+      payload: { ...delta.payload, kind: "raw" },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.kind",
+          message: "kind must be one of: summary, thinking, debug_raw.",
+        },
+      ]),
+    });
+    expect(validateAgentUXEvent({
+      ...delta,
+      payload: { ...delta.payload, providerRaw: "true" },
+    })).toMatchObject({ ok: false });
+    expect(validateAgentUXEvent({
+      ...privateEvent,
+      payload: { ...privateEvent.payload, kind: "summary" },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.kind",
+          message: "kind must be one of: encrypted, signature, redacted.",
+        },
+      ]),
+    });
   });
 
   it("rejects invalid reasoning summary kind and extended usage field types", () => {
@@ -268,5 +332,23 @@ describe("validateAgentUXEvent", () => {
 
     expect(fixtureEvents).toHaveLength(2);
     expect(fixtureEvents.map((event) => validateAgentUXEvent(event).ok)).toEqual([true, true]);
+  });
+
+  it("validates the reasoning policy fixture", () => {
+    const fixtureEvents = readFileSync(reasoningPolicyFixturePath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+
+    expect(fixtureEvents).toHaveLength(7);
+    expect(fixtureEvents.map((event) => validateAgentUXEvent(event).ok)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 });

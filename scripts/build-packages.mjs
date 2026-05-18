@@ -12,6 +12,7 @@ const packages = [
   "packages/adapters-gemini",
   "packages/react",
   "packages/vue",
+  "packages/svelte",
 ];
 
 for (const packageDir of packages) {

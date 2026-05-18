@@ -17,6 +17,8 @@ export const AGENT_UX_EVENT_TYPES = [
   "text.finished",
   "reasoning.status",
   "reasoning.summary",
+  "reasoning.delta",
+  "reasoning.private",
   "reasoning.finished",
   "tool.call.started",
   "tool.call.args.delta",
@@ -75,6 +77,8 @@ export const REASONING_STATUSES = [
   "done",
 ] as const;
 export const REASONING_SUMMARY_KINDS = ["summary", "raw", "encrypted"] as const;
+export const REASONING_DELTA_KINDS = ["summary", "thinking", "debug_raw"] as const;
+export const REASONING_PRIVATE_KINDS = ["encrypted", "signature", "redacted"] as const;
 
 export const TOOL_CALL_SAFETY_LEVELS = ["safe", "needs_approval", "sensitive"] as const;
 export const TOOL_CALL_ARGS_FORMATS = ["json-fragment", "text"] as const;
@@ -102,6 +106,8 @@ export type TextRole = typeof TEXT_ROLES[number];
 export type TextFormat = typeof TEXT_FORMATS[number];
 export type ReasoningStatus = typeof REASONING_STATUSES[number];
 export type ReasoningSummaryKind = typeof REASONING_SUMMARY_KINDS[number];
+export type ReasoningDeltaKind = typeof REASONING_DELTA_KINDS[number];
+export type ReasoningPrivateKind = typeof REASONING_PRIVATE_KINDS[number];
 export type ToolCallSafety = typeof TOOL_CALL_SAFETY_LEVELS[number];
 export type ToolCallArgsFormat = typeof TOOL_CALL_ARGS_FORMATS[number];
 export type StatePatchFormat = typeof STATE_PATCH_FORMATS[number];
@@ -204,6 +210,21 @@ export type ReasoningSummaryPayload = AgentUXPayloadWithMetadata & {
   summary: string;
   kind?: ReasoningSummaryKind;
   format?: TextFormat;
+};
+
+export type ReasoningDeltaPayload = AgentUXPayloadWithMetadata & {
+  reasoningId: string;
+  delta: string;
+  kind: ReasoningDeltaKind;
+  providerRaw?: boolean;
+  format?: TextFormat;
+};
+
+export type ReasoningPrivatePayload = AgentUXPayloadWithMetadata & {
+  reasoningId: string;
+  kind: ReasoningPrivateKind;
+  value: string;
+  provider?: string;
 };
 
 export type ReasoningFinishedPayload = AgentUXPayloadWithMetadata & {
@@ -350,6 +371,8 @@ export type TextDeltaEvent = AgentUXEventBase<"text.delta", TextDeltaPayload>;
 export type TextFinishedEvent = AgentUXEventBase<"text.finished", TextFinishedPayload>;
 export type ReasoningStatusEvent = AgentUXEventBase<"reasoning.status", ReasoningStatusPayload>;
 export type ReasoningSummaryEvent = AgentUXEventBase<"reasoning.summary", ReasoningSummaryPayload>;
+export type ReasoningDeltaEvent = AgentUXEventBase<"reasoning.delta", ReasoningDeltaPayload>;
+export type ReasoningPrivateEvent = AgentUXEventBase<"reasoning.private", ReasoningPrivatePayload>;
 export type ReasoningFinishedEvent = AgentUXEventBase<"reasoning.finished", ReasoningFinishedPayload>;
 export type ToolCallStartedEvent = AgentUXEventBase<"tool.call.started", ToolCallStartedPayload>;
 export type ToolCallArgsDeltaEvent = AgentUXEventBase<"tool.call.args.delta", ToolCallArgsDeltaPayload>;
@@ -392,6 +415,8 @@ export type AgentUXEvent =
   | TextFinishedEvent
   | ReasoningStatusEvent
   | ReasoningSummaryEvent
+  | ReasoningDeltaEvent
+  | ReasoningPrivateEvent
   | ReasoningFinishedEvent
   | ToolCallStartedEvent
   | ToolCallArgsDeltaEvent
@@ -422,6 +447,8 @@ export type AgentUXPayloadByType = {
   "text.finished": TextFinishedPayload;
   "reasoning.status": ReasoningStatusPayload;
   "reasoning.summary": ReasoningSummaryPayload;
+  "reasoning.delta": ReasoningDeltaPayload;
+  "reasoning.private": ReasoningPrivatePayload;
   "reasoning.finished": ReasoningFinishedPayload;
   "tool.call.started": ToolCallStartedPayload;
   "tool.call.args.delta": ToolCallArgsDeltaPayload;

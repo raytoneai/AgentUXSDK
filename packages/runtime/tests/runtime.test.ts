@@ -334,6 +334,48 @@ describe("Agent UX runtime reducer behavior", () => {
     });
   });
 
+  it("accumulates reasoning deltas and stores private continuation separately", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningStatus(meta(2), {
+        reasoningId: "rsn_debug",
+        status: "thinking",
+      }),
+      agentUXEventBuilders.reasoningDelta(meta(3), {
+        reasoningId: "rsn_debug",
+        kind: "debug_raw",
+        delta: "local ",
+        providerRaw: true,
+      }),
+      agentUXEventBuilders.reasoningDelta(meta(4), {
+        reasoningId: "rsn_debug",
+        kind: "debug_raw",
+        delta: "thinking",
+        providerRaw: true,
+      }),
+      agentUXEventBuilders.reasoningPrivate(meta(5), {
+        reasoningId: "rsn_debug",
+        kind: "encrypted",
+        value: "opaque-continuation",
+        provider: "lmstudio",
+      }),
+    ]);
+
+    expect(state.runs.run_inline?.reasoning.rsn_debug).toMatchObject({
+      summary: "local thinking",
+      summaryKind: "debug_raw",
+      providerRaw: true,
+      privateContinuations: [
+        {
+          kind: "encrypted",
+          value: "opaque-continuation",
+          provider: "lmstudio",
+          createdAt: 1760000020005,
+        },
+      ],
+    });
+  });
+
   it("applies text deltas to the correct text item and message", () => {
     const state = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), {}),

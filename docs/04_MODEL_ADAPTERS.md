@@ -31,6 +31,7 @@ export type AgentUXAdapterContext = {
   now?: () => number;
   idFactory?: (prefix: string) => string;
   visibilityPolicy?: AgentUXVisibilityPolicy;
+  reasoning?: ReasoningAdapterOptions;
 };
 
 export type AgentUXAdapter = {
@@ -53,7 +54,7 @@ export type AgentUXAdapterCapabilities = {
 };
 
 export type ReasoningCapability = {
-  emits: "none" | "status" | "summary" | "raw" | "encrypted";
+  emits: "none" | "status" | "summary" | "thinking" | "provider_raw" | "raw" | "encrypted";
   control: "none" | "effort" | "budget" | "effort-and-budget";
 };
 
@@ -71,11 +72,28 @@ export type ReasoningRequestPolicy =
 
 export type ReasoningAdapterOptions = {
   reasoning?: ReasoningRequestPolicy;
+  capture?: ReasoningCapturePolicy;
   excludeReasoning?: boolean;
 };
 ```
 
 `ReasoningRequestPolicy` 属于 adapter/request API，不属于 `@agent-ux/protocol` 下行事件协议。请求拥有者必须在发 provider 请求前校验 policy 与 `ReasoningCapability.control` 是否匹配；不要静默降级。
+
+最终 policy 必须拆成四层：
+
+```ts
+export type ReasoningCapturePolicy = {
+  request: "off" | "status" | "summary" | "thinking";
+  includeProviderRaw?: boolean;
+  includeOpaqueContinuation?: boolean;
+  persist?: "none" | "session" | "transcript";
+};
+```
+
+- request/control：告诉 provider 是否启用 reasoning、effort、budget。
+- capture/serialization：决定哪些 reasoning 字段能进入 canonical event stream。
+- display：render-core 决定普通 UI 展示 status、summary、thinking 还是 debug。
+- persistence：决定 reasoning 是否进入 transcript、durable logs、后续模型 history。
 
 ## Adapter 不该做什么
 
@@ -84,6 +102,8 @@ export type ReasoningAdapterOptions = {
 不要把 provider 原始事件直接交给前端。
 
 不要默认展示 raw chain-of-thought。
+
+不要把 provider raw thinking 映射成普通 `reasoning.summary kind="summary"`。
 
 不要把 provider-specific 错误直接作为 user-facing message。
 
@@ -107,7 +127,7 @@ text.finished
 
 ### Reasoning
 
-只允许输出：
+v0.1 已实现输出：
 
 ```txt
 reasoning.status
@@ -115,12 +135,21 @@ reasoning.summary
 reasoning.finished
 ```
 
+Streamed/private reasoning 事件：
+
+```txt
+reasoning.delta
+reasoning.private
+```
+
 处理规则：
 
-- raw hidden reasoning：不要输出给普通 user visibility；如果确实保留到 canonical event，必须标记 `reasoning.summary.payload.kind = "raw"`，并只允许 debug policy 展示。
-- provider 提供公开 reasoning summary：可转成 `reasoning.summary`，并标记 `kind = "summary"`。
+- provider-public summary：转成 `reasoning.summary kind="summary"`，或 `reasoning.delta kind="summary"`。
+- provider-public streamed summary：转成 `reasoning.delta kind="summary"`。
+- provider-sanctioned thinking / summarized thinking：转成 `reasoning.delta kind="thinking"` 或最终 summary，只有 display policy 允许时展示。
+- provider raw thinking，例如 LM Studio/vLLM `delta.reasoning_content`：只有 `capture.includeProviderRaw === true` 时进入 canonical stream；必须标记为 `kind = "debug_raw"` / legacy `kind = "raw"` 并带 `providerRaw: true`；只允许 debug policy 展示。
+- opaque continuation，例如 encrypted content、signature、redacted thinking：转成 `reasoning.private`；普通 UI 永不展示。
 - provider 只表示正在推理：转成 `reasoning.status`。
-- provider 有 encrypted reasoning：保存到 hidden metadata 或 adapter 内部上下文；如果进入 canonical event，必须标记 `kind = "encrypted"`，普通 UI 不展示。
 
 ### Tool calls
 
@@ -189,7 +218,7 @@ UI 可以根据 capabilities 决定是否显示 reasoning、工具流式参数�
 - Responses API 可能输出多种 event item。
 - 文本 delta、tool call、reasoning summary、usage 需要分流。
 - raw reasoning tokens 不应该展示。
-- 多轮工具调用时要保留必要上下文，但不要把 hidden reasoning 交给 UI。
+- 多轮工具调用时要保留必要 opaque continuation，但不要把 hidden/debug reasoning 交给普通 UI。
 
 MVP 策略：先用 mock OpenAI chunks 测试 normalization，再接真实 SDK。
 
@@ -201,7 +230,7 @@ MVP 策略：先用 mock OpenAI chunks 测试 normalization，再接真实 SDK�
 - thinking / signature / tool_use / text delta 需要分流。
 - tool input 可能是 partial JSON。
 
-MVP 策略：把 text_delta 映射到 text.delta；把 input_json_delta 映射到 tool.call.args.delta；把可展示 thinking summary 映射到 reasoning.summary 或 reasoning.status。
+MVP 策略：把 text_delta 映射到 text.delta；把 input_json_delta 映射到 tool.call.args.delta；把可展示 thinking summary 映射到 reasoning.summary 或 reasoning.status。后续把 signature / redacted thinking 放进 `reasoning.private`，把 provider-sanctioned thinking 和 provider raw thinking 分开标记。
 
 ### Gemini adapter
 
@@ -270,7 +299,7 @@ const toolArgsTextById = new Map<string, string>();
 2. 工具参数 partial JSON 被正确拼接。
 3. 工具调用 id 稳定。
 4. provider error 被规范化。
-5. reasoning 不泄露 raw CoT。
+5. reasoning 不把 provider raw thinking 映射成普通 summary；debug raw 只有 explicit capture opt-in 才进入 canonical stream。
 6. usage 映射到 run.finished。
 7. seq 单调递增。
 8. unknown provider chunk 不让 adapter 崩溃，进入 debug 或 ignored path。

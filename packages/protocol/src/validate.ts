@@ -9,6 +9,8 @@ import {
   CAPABILITY_ITEM_KINDS,
   CAPABILITY_KINDS,
   CAPABILITY_SOURCE_KINDS,
+  REASONING_DELTA_KINDS,
+  REASONING_PRIVATE_KINDS,
   REASONING_SUMMARY_KINDS,
   REASONING_STATUSES,
   RUN_ERROR_CATEGORIES,
@@ -160,6 +162,19 @@ function validatePayload(
       requiredString(payload, "summary", "$.payload", issue);
       optionalEnum(payload, "kind", REASONING_SUMMARY_KINDS, "$.payload", issue);
       optionalEnum(payload, "format", TEXT_FORMATS, "$.payload", issue);
+      break;
+    case "reasoning.delta":
+      requiredNonEmptyString(payload, "reasoningId", "$.payload", issue);
+      requiredString(payload, "delta", "$.payload", issue);
+      requiredEnum(payload, "kind", REASONING_DELTA_KINDS, "$.payload", issue);
+      optionalBoolean(payload, "providerRaw", "$.payload", issue);
+      optionalEnum(payload, "format", TEXT_FORMATS, "$.payload", issue);
+      break;
+    case "reasoning.private":
+      requiredNonEmptyString(payload, "reasoningId", "$.payload", issue);
+      requiredEnum(payload, "kind", REASONING_PRIVATE_KINDS, "$.payload", issue);
+      requiredString(payload, "value", "$.payload", issue);
+      optionalString(payload, "provider", "$.payload", issue);
       break;
     case "reasoning.finished":
       requiredNonEmptyString(payload, "reasoningId", "$.payload", issue);

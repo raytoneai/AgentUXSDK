@@ -94,6 +94,8 @@ export type AgentUXEvent =
   | TextFinishedEvent
   | ReasoningStatusEvent
   | ReasoningSummaryEvent
+  | ReasoningDeltaEvent
+  | ReasoningPrivateEvent
   | ReasoningFinishedEvent
   | ToolCallStartedEvent
   | ToolCallArgsDeltaEvent
@@ -248,7 +250,7 @@ export type TextFinishedEvent = AgentUXEventBase<"text.finished", {
 
 ## Reasoning events
 
-不要暴露原始 chain-of-thought。只传达可展示的状态或摘要。
+Reasoning 是一等 UX 语义，但 raw chain-of-thought 不是默认用户内容。v0.1 的 canonical surface 包含 status、summary、streamed reasoning delta、private continuation 和 finished 事件。
 
 ```ts
 export type ReasoningStatusEvent = AgentUXEventBase<"reasoning.status", {
@@ -270,7 +272,32 @@ export type ReasoningFinishedEvent = AgentUXEventBase<"reasoning.finished", {
 }>;
 ```
 
-`kind = "summary"` 表示 provider 明确给出的可公开摘要。`kind = "raw"` 或 `"encrypted"` 不应在普通 user / summary UI 中展示；只有显式 debug policy 才可以暴露 raw 内容。没有 `kind` 的历史事件按 `"summary"` 处理。
+`kind = "summary"` 表示 provider 明确给出的可公开摘要。`kind = "raw"` 和 `kind = "encrypted"` 是 legacy 兼容形态：`raw` 按 debug-only provider raw thinking 处理，`encrypted` 按 opaque continuation 处理；它们不应在普通 user / summary UI 中展示。没有 `kind` 的历史事件按 `"summary"` 处理。
+
+新事件应使用 `reasoning.delta.kind = "debug_raw"` 表达 debug-only provider raw thinking，并使用 `reasoning.private` 表达 encrypted/signature/redacted continuation。旧 fixture 和旧事件继续兼容，但新 adapter 不应继续把 opaque continuation 塞进 summary。
+
+Streamed/private 事件：
+
+```ts
+export type ReasoningDeltaEvent = AgentUXEventBase<"reasoning.delta", {
+  reasoningId: string;
+  delta: string;
+  kind: "summary" | "thinking" | "debug_raw";
+  providerRaw?: boolean;
+  format?: "plain" | "markdown";
+}>;
+
+export type ReasoningPrivateEvent = AgentUXEventBase<"reasoning.private", {
+  reasoningId: string;
+  kind: "encrypted" | "signature" | "redacted";
+  value: string;
+  provider?: string;
+}>;
+```
+
+`reasoning.delta.kind = "summary"` 是 provider-public summary 的流式文本。`kind = "thinking"` 是 provider-sanctioned thinking 或 summarized thinking。`kind = "debug_raw"` 只用于 LM Studio/vLLM/OpenAI-compatible 等返回的 raw-ish `reasoning_content`，必须同时带 `providerRaw: true`，默认不渲染、不持久化、不回放进后续模型 history。
+
+`reasoning.private` 只用于 opaque continuation，例如 encrypted reasoning content、signature、redacted thinking。Render-core 必须永不展示它。
 
 ## Tool call events
 

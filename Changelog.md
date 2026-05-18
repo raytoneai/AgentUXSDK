@@ -4,6 +4,118 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### Reasoning / CoT Policy Protocol Refinement
+
+Added:
+
+- Added additive `reasoning.delta` and `reasoning.private` protocol events with builders, validation coverage, and a `fixtures/events/reasoning-policy.events.jsonl` fixture.
+- Added runtime support for streamed reasoning delta accumulation, `providerRaw` preservation, and private continuation state.
+- Added render-core `thinking` display mode and `showProviderRaw` policy, keeping provider raw/debug reasoning hidden unless debug display and raw display are both explicitly enabled.
+- Added adapter-core `ReasoningCapturePolicy` and `shouldCaptureProviderRawReasoning`.
+- Added OpenAI-compatible Chat Completions chunk handling for LM Studio/vLLM-style `delta.reasoning_content`, gated behind explicit debug capture.
+
+Changed:
+
+- Documented the split between request/control, capture/serialization, display, and persistence/logging for reasoning.
+- Deprecated new use of `reasoning.summary.kind = "raw"` and `kind = "encrypted"` in favor of `reasoning.delta kind="debug_raw"` and `reasoning.private`.
+
+Kept out:
+
+- Did not add a raw-specific `reasoning.raw.delta` event family.
+- Did not expose provider raw thinking in normal UI, transcripts, persisted logs, or model-history replay by default.
+- Did not implement the AG-UI bridge mapping yet.
+
+Verified:
+
+- `npm test -- packages/protocol/tests/validate.test.ts packages/protocol/tests/events.test.ts packages/runtime/tests/runtime.test.ts packages/render-core/tests/render-core.test.ts packages/adapters-core/tests/adapters-core.test.ts packages/adapters-openai/tests/adapters-openai.test.ts` passes with 102 tests.
+- `npm run typecheck` passes.
+- `npm run check` passes with 23 test files and 225 tests.
+
+### Workspace Cleanup - Remove LangChain Placeholder
+
+Changed:
+
+- Removed the historical `@agent-ux/adapters-langchain` workspace, test alias, smoke import, release metadata checks, lockfile entries, and local workspace symlink.
+- Updated release/package docs to state that no LangChain/LangGraph adapter package exists.
+- Documented the final reasoning/CoT policy plan after AG-UI comparison, LM Studio probing, and Claude Code review: split request, capture, display, and persistence; keep raw provider thinking debug-gated; add `reasoning.delta` and `reasoning.private` protocol refinements.
+
+### M27 - npm Release Metadata Blockers
+
+Added:
+
+- Added MIT license metadata and package-level `LICENSE` files for all eleven publishable SDK packages.
+- Added repository metadata with package-specific `repository.directory` values for the publishable packages.
+- Added package-level README files for npm package pages, each with install guidance and package boundary notes.
+- Added `docs/10_NPM_RELEASE.md` documenting the publishable package set, metadata policy, preflight commands, and manual npm publish commands.
+- Added release metadata coverage that verifies README `Usage` imports resolve to public package exports.
+
+Changed:
+
+- Expanded publishable package `files` lists to include `dist`, `README.md`, and `LICENSE`.
+- Updated release metadata tests to lock license metadata, repository metadata, package README strategy, and publish docs.
+- Updated package structure docs with the release metadata requirements.
+- Fixed package README usage snippets for render-core and the OpenAI, Anthropic, Gemini, and adapter-core packages so the named imports match actual exports.
+- Clarified that real npm publishing requires confirming the repository URL resolves to the intended public source repository and that publish order follows package dependencies.
+
+Kept out:
+
+- Did not publish packages to npm.
+- Did not add provenance/signing, CI release automation, per-package changelog policy, or a pre-1.0 semver/deprecation policy.
+
+Verified:
+
+- `./node_modules/.bin/vitest run tests/package-release.test.ts` failed before implementation on missing release metadata/docs, then passed with 6 tests.
+- `./node_modules/.bin/vitest run tests/package-release.test.ts` failed after adding README Usage import checks on the broken render-core snippet, then passed with 7 tests after fixing README imports.
+- `npm run check` passes with 23 test files and 215 tests.
+- `npm run pack:dry-run` packs all eleven publishable SDK packages with `README.md`, `LICENSE`, `dist/`, and `package.json`.
+- `npm run publish:dry-run` reports dry-run publish success for all eleven publishable SDK packages.
+
+### M26 - Headless Svelte Wrapper Proof
+
+Added:
+
+- Added `@agent-ux/svelte` as a stores-only Svelte wrapper over the canonical runtime and render-core view model.
+- Exposed `createAgentUXRuntime`, `createAgentUXStateStore`, `createAgentUXViewModelStore`, and `createAgentUXReplayStore` without adding components, styling, SSE transport coupling, or provider adapter coupling.
+- Added Svelte store tests for deterministic canonical event replay, readable render policy reprojection, external runtime replay, unsubscribe cleanup, and text/tool/error timeline projection.
+- Added package-boundary coverage proving `@agent-ux/svelte` depends only on `@agent-ux/protocol`, `@agent-ux/runtime`, and `@agent-ux/render-core`, with Svelte kept as a peer dependency.
+
+Changed:
+
+- Added `@agent-ux/svelte` to the build pipeline, release metadata checks, package aliases, README package list, smoke entrypoint coverage, and pack/publish dry-run workspace list.
+- Added Svelte as a root dev dependency for tests and typechecking while keeping it out of core package dependencies.
+- Updated package structure docs so React, Vue, and Svelte wrappers share the same runtime/render-core boundary.
+
+Kept out:
+
+- Did not add Svelte components, CSS, SvelteKit-specific APIs, SSE parsing, provider normalization, or example UI work.
+
+Verified:
+
+- `./node_modules/.bin/vitest run packages/svelte/tests/svelte-stores.test.ts packages/svelte/tests/package-boundaries.test.ts` failed before implementation because the Svelte package and dependency were missing, then passed with 6 tests after implementation.
+- `./node_modules/.bin/vitest run packages/react/tests/package-boundaries.test.ts packages/vue/tests/package-boundaries.test.ts packages/svelte/tests/package-boundaries.test.ts packages/svelte/tests/svelte-stores.test.ts tests/smoke.test.ts tests/package-release.test.ts` passes with 14 tests.
+- `npm run check` passes with 23 test files and 211 tests.
+- `npm run pack:dry-run` includes `@agent-ux/svelte` and the existing publishable SDK packages.
+- `npm run publish:dry-run` reports dry-run publish success for all eleven publishable SDK packages.
+
+### M25 - OpenRouter Content Filter Terminal Handling
+
+Added:
+
+- Added `examples/openrouter-webui/tests/fixtures/openrouter-content-filter.sse` covering OpenRouter `finish_reason = "content_filter"` with partial text and provider-specific refusal/native finish details.
+- Added regression coverage through the OpenRouter example canonical stream, runtime state, and render-core view model.
+
+Fixed:
+
+- OpenRouter `finish_reason = "content_filter"` now terminates as canonical `run.error` with `code = "MODEL_OUTPUT_FILTERED"` and `category = "policy"` instead of incorrectly emitting `run.finished`.
+- Existing partial text is closed before the terminal error through the adapter-core terminal lifecycle.
+- The terminal error keeps safe provider metadata (`name`, `model`, `finishReason`) and a developer message while excluding provider raw refusal/native filter details from canonical events, runtime state, and default render-core view model output.
+
+Verified:
+
+- `./node_modules/.bin/vitest run examples/openrouter-webui/tests/openrouter-webui.test.ts -t "content-filter"` fails before the fix and passes after it.
+- `./node_modules/.bin/vitest run examples/openrouter-webui/tests/openrouter-webui.test.ts` passes with 29 tests.
+- `npm run check` passes with 21 test files and 205 tests.
+
 ### M24 - Headless Vue Wrapper Proof
 
 Added:
