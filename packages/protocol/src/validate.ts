@@ -3,6 +3,7 @@ import {
   AGENT_UX_PROTOCOL,
   AGENT_UX_SUPPORTED_VERSIONS,
   AGENT_UX_VISIBILITIES,
+  ASSESSMENT_OUTCOMES,
   ARTIFACT_DELTA_FORMATS,
   ARTIFACT_KINDS,
   CAPABILITY_DETACHED_REASONS,
@@ -14,6 +15,8 @@ import {
   REASONING_SUMMARY_KINDS,
   REASONING_STATUSES,
   RUN_ERROR_CATEGORIES,
+  RUN_AWAITING_INPUT_REASONS,
+  STEP_SCOPE_KINDS,
   STATE_PATCH_FORMATS,
   STEP_KINDS,
   TERMINAL_STATUSES,
@@ -120,6 +123,7 @@ function validatePayload(
       break;
     case "run.finished":
       optionalUsage(payload, issue);
+      optionalAssessment(payload, "$.payload", issue);
       break;
     case "run.error":
       requiredNonEmptyString(payload, "code", "$.payload", issue);
@@ -129,15 +133,23 @@ function validatePayload(
       optionalString(payload, "developerMessage", "$.payload", issue);
       // raw is intentionally schema-free for diagnostics and must not be rendered directly.
       break;
+    case "run.awaiting_input":
+      requiredEnum(payload, "reason", RUN_AWAITING_INPUT_REASONS, "$.payload", issue);
+      optionalString(payload, "message", "$.payload", issue);
+      optionalAssessment(payload, "$.payload", issue);
+      optionalResume(payload, issue);
+      break;
     case "step.started":
       requiredNonEmptyString(payload, "stepId", "$.payload", issue);
       requiredString(payload, "label", "$.payload", issue);
       optionalEnum(payload, "kind", STEP_KINDS, "$.payload", issue);
+      optionalStepScope(payload, issue);
       break;
     case "step.finished":
       requiredNonEmptyString(payload, "stepId", "$.payload", issue);
       requiredEnum(payload, "status", TERMINAL_STATUSES, "$.payload", issue);
       optionalString(payload, "summary", "$.payload", issue);
+      optionalAssessment(payload, "$.payload", issue);
       break;
     case "text.started":
       requiredNonEmptyString(payload, "textId", "$.payload", issue);
@@ -261,8 +273,103 @@ function validatePayload(
       break;
     case "heartbeat":
       requiredNumber(payload, "serverTime", "$.payload", issue);
+      optionalHeartbeatContext(payload, issue);
       break;
   }
+}
+
+function optionalAssessment(
+  payload: Record<string, unknown>,
+  path: string,
+  issue: IssueSink,
+): void {
+  if (!hasOwn(payload, "assessment")) {
+    return;
+  }
+
+  validateAssessment(payload.assessment, `${path}.assessment`, issue);
+}
+
+function validateAssessment(value: unknown, path: string, issue: IssueSink): void {
+  if (!isRecord(value)) {
+    issue(path, "assessment must be an object when present.");
+    return;
+  }
+
+  requiredEnum(value, "outcome", ASSESSMENT_OUTCOMES, path, issue);
+  requiredString(value, "summary", path, issue);
+  optionalString(value, "detail", path, issue);
+
+  if (!hasOwn(value, "checks")) {
+    return;
+  }
+
+  if (!Array.isArray(value.checks)) {
+    issue(`${path}.checks`, "checks must be an array when present.");
+    return;
+  }
+
+  value.checks.forEach((check, index) => {
+    validateAssessmentCheck(check, `${path}.checks[${index}]`, issue);
+  });
+}
+
+function validateAssessmentCheck(value: unknown, path: string, issue: IssueSink): void {
+  if (!isRecord(value)) {
+    issue(path, "check must be an object.");
+    return;
+  }
+
+  requiredNonEmptyString(value, "key", path, issue);
+  requiredString(value, "label", path, issue);
+  requiredBoolean(value, "passed", path, issue);
+  requiredBoolean(value, "required", path, issue);
+  optionalString(value, "detail", path, issue);
+}
+
+function optionalResume(payload: Record<string, unknown>, issue: IssueSink): void {
+  if (!hasOwn(payload, "resume")) {
+    return;
+  }
+
+  if (!isRecord(payload.resume)) {
+    issue("$.payload.resume", "resume must be an object when present.");
+    return;
+  }
+
+  requiredBoolean(payload.resume, "allowed", "$.payload.resume", issue);
+  optionalString(payload.resume, "prompt", "$.payload.resume", issue);
+}
+
+function optionalStepScope(payload: Record<string, unknown>, issue: IssueSink): void {
+  if (!hasOwn(payload, "scope")) {
+    return;
+  }
+
+  if (!isRecord(payload.scope)) {
+    issue("$.payload.scope", "scope must be an object when present.");
+    return;
+  }
+
+  requiredEnum(payload.scope, "kind", STEP_SCOPE_KINDS, "$.payload.scope", issue);
+  optionalNumber(payload.scope, "index", "$.payload.scope", issue);
+  optionalNonEmptyString(payload.scope, "parentStepId", "$.payload.scope", issue);
+}
+
+function optionalHeartbeatContext(payload: Record<string, unknown>, issue: IssueSink): void {
+  if (!hasOwn(payload, "context")) {
+    return;
+  }
+
+  if (!isRecord(payload.context)) {
+    issue("$.payload.context", "context must be an object when present.");
+    return;
+  }
+
+  optionalNumber(payload.context, "tokenEstimate", "$.payload.context", issue);
+  optionalNumber(payload.context, "contextWindow", "$.payload.context", issue);
+  optionalNumber(payload.context, "lastCompactedAt", "$.payload.context", issue);
+  optionalNumber(payload.context, "lastCompactionRemovedTurns", "$.payload.context", issue);
 }
 
 function validateCapabilityDescriptorPayload(

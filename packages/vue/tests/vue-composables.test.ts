@@ -16,10 +16,12 @@ import {
 
 import {
   useAgentUXReplay,
+  useAgentUXMessageSplit,
   useAgentUXRuntime,
   useAgentUXViewModel,
   type UseAgentUXReplayResult,
 } from "../src/index";
+import type { AgentUXMessageTimelineItem } from "@agent-ux/render-core";
 
 const meta = (
   seq: number,
@@ -194,7 +196,69 @@ describe("@agent-ux/vue composables", () => {
 
     scope.stop();
   });
+
+  it("keeps historical message references stable while the active message updates", async () => {
+    const scope = effectScope();
+    const finishedMessage = messageItem({
+      id: "msg_done",
+      text: "Done",
+      streaming: false,
+      updatedAt: 10,
+    });
+    const messages = ref([
+      { ...finishedMessage },
+      messageItem({
+        id: "msg_active",
+        text: "Hel",
+        streaming: true,
+        updatedAt: 3,
+      }),
+    ]);
+    let split!: ReturnType<typeof useAgentUXMessageSplit>;
+
+    scope.run(() => {
+      split = useAgentUXMessageSplit(messages);
+    });
+
+    const firstHistorical = split.value.historical;
+    expect(split.value).toMatchObject({
+      historical: [{ id: "msg_done", text: "Done" }],
+      active: { id: "msg_active", text: "Hel" },
+    });
+
+    messages.value = [
+      { ...finishedMessage },
+      messageItem({
+        id: "msg_active",
+        text: "Hello",
+        streaming: true,
+        updatedAt: 5,
+      }),
+    ];
+    await nextTick();
+
+    expect(split.value).toMatchObject({
+      historical: [{ id: "msg_done", text: "Done" }],
+      active: { id: "msg_active", text: "Hello" },
+    });
+    expect(split.value.historical).toBe(firstHistorical);
+
+    scope.stop();
+  });
 });
+
+function messageItem(
+  overrides: Pick<AgentUXMessageTimelineItem, "id" | "text" | "streaming" | "updatedAt">,
+): AgentUXMessageTimelineItem {
+  return {
+    kind: "message",
+    format: "plain",
+    role: "assistant",
+    segments: [{ kind: "text", text: overrides.text }],
+    createdAt: 1,
+    ...overrides,
+  };
+}
 
 function createRuntimeStub(onUnsubscribe: () => void): AgentUXRuntime {
   let state = createInitialAgentUXState();

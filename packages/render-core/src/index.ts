@@ -5,6 +5,7 @@ import {
 } from "@agent-ux/protocol";
 import type {
   AgentUXArtifactState,
+  AgentUXAwaitingInputState,
   AgentUXCapabilityState,
   AgentUXConnectionState,
   AgentUXErrorState,
@@ -12,6 +13,7 @@ import type {
   AgentUXReasoningState,
   AgentUXRunState,
   AgentUXState,
+  AgentUXStepState,
   AgentUXToolCallState,
 } from "@agent-ux/runtime";
 
@@ -97,7 +99,13 @@ export type AgentUXTextSegment =
   | { kind: "text"; text: string }
   | { kind: "code"; text: string; language?: string; stable: boolean };
 
-export type AgentUXViewModelStatus = "idle" | "running" | "stalled" | "finished" | "error";
+export type AgentUXViewModelStatus =
+  | "idle"
+  | "running"
+  | "awaiting_input"
+  | "stalled"
+  | "finished"
+  | "error";
 
 export type AgentUXMessageTimelineItem = {
   kind: "message";
@@ -142,6 +150,19 @@ export type AgentUXToolTimelineItem = {
   updatedAt: number;
 };
 
+export type AgentUXStepTimelineItem = {
+  kind: "step";
+  id: string;
+  label: string;
+  stepKind?: AgentUXStepState["kind"];
+  status: AgentUXStepState["status"];
+  summary?: string;
+  scope?: AgentUXStepState["scope"];
+  assessment?: AgentUXStepState["assessment"];
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type AgentUXArtifactTimelineItem = {
   kind: "artifact";
   id: string;
@@ -173,6 +194,7 @@ export type AgentUXTimelineItem =
   | AgentUXMessageTimelineItem
   | AgentUXReasoningTimelineItem
   | AgentUXToolTimelineItem
+  | AgentUXStepTimelineItem
   | AgentUXArtifactTimelineItem
   | AgentUXErrorTimelineItem;
 
@@ -197,6 +219,8 @@ export type AgentUXViewModel = {
   runId?: string;
   title?: string;
   status: AgentUXViewModelStatus;
+  assessment?: AgentUXRunState["assessment"];
+  awaitingInput?: AgentUXAwaitingInputState;
   timeline: AgentUXTimelineItem[];
   capabilities: AgentUXCapabilityTrayItem[];
   visibleMessages: AgentUXMessageTimelineItem[];
@@ -217,6 +241,11 @@ type TimelineOrder = {
 
 type OrderedTimelineItem<T extends AgentUXTimelineItem = AgentUXTimelineItem> = T & {
   order: TimelineOrder;
+};
+
+export type AgentUXScopedTimelineNode = {
+  item: AgentUXTimelineItem;
+  children: AgentUXScopedTimelineNode[];
 };
 
 export function createAgentUXViewModel(
@@ -247,6 +276,10 @@ export function createAgentUXViewModel(
     .filter((tool) => isVisible(tool, policy))
     .map((tool) => toToolItem(tool, policy));
 
+  const stepItems = Object.values(run.steps)
+    .filter((step) => isVisible(step, policy))
+    .map(toStepItem);
+
   const messageItems = Object.values(run.messages)
     .filter((message) => isVisible(message, policy))
     .map((message) => toMessageItem(message, policy));
@@ -265,6 +298,7 @@ export function createAgentUXViewModel(
 
   const timelineItems: OrderedTimelineItem[] = [
     ...reasoningItems,
+    ...stepItems,
     ...toolItems,
     ...messageItems,
     ...artifactItems,
@@ -276,6 +310,8 @@ export function createAgentUXViewModel(
     runId: run.runId,
     title: run.title,
     status: toViewModelStatus(run),
+    assessment: run.assessment,
+    awaitingInput: run.awaitingInput,
     timeline,
     capabilities: capabilityItems,
     visibleMessages: stripOrder(messageItems.sort(compareTimelineItems)),
@@ -331,6 +367,37 @@ export function segmentAgentUXText(text: string): AgentUXTextSegment[] {
   }
 }
 
+export function groupTimelineByScope(
+  timeline: readonly AgentUXTimelineItem[],
+): AgentUXScopedTimelineNode[] {
+  const nodes: AgentUXScopedTimelineNode[] = timeline.map((item) => ({
+    item,
+    children: [],
+  }));
+  const stepNodes = new Map<string, AgentUXScopedTimelineNode>();
+
+  for (const node of nodes) {
+    if (node.item.kind === "step") {
+      stepNodes.set(node.item.id, node);
+    }
+  }
+
+  const roots: AgentUXScopedTimelineNode[] = [];
+  for (const node of nodes) {
+    if (node.item.kind === "step" && node.item.scope?.parentStepId) {
+      const parent = stepNodes.get(node.item.scope.parentStepId);
+      if (parent) {
+        parent.children.push(node);
+        continue;
+      }
+    }
+
+    roots.push(node);
+  }
+
+  return roots;
+}
+
 function selectRun(state: AgentUXState, runId?: string): AgentUXRunState | undefined {
   if (runId) {
     return state.runs[runId];
@@ -358,6 +425,8 @@ function toViewModelStatus(run: AgentUXRunState): AgentUXViewModelStatus {
     case "running":
     case "cancelling":
       return "running";
+    case "awaiting_input":
+      return "awaiting_input";
     case "idle":
       return "idle";
   }
@@ -389,7 +458,7 @@ function toReasoningItem(
   reasoning: AgentUXReasoningState,
   policy: AgentUXRenderPolicy,
 ): OrderedTimelineItem<AgentUXReasoningTimelineItem> | undefined {
-  if (policy.reasoning.show === "never") {
+  if (policy.reasoning.show === "never" || !hasPublicReasoningSignal(reasoning)) {
     return undefined;
   }
 
@@ -413,6 +482,20 @@ function toReasoningItem(
       priority: 10,
     },
   };
+}
+
+function hasPublicReasoningSignal(reasoning: AgentUXReasoningState): boolean {
+  if (reasoning.hasPublicSignal !== undefined) {
+    return reasoning.hasPublicSignal;
+  }
+
+  return (
+    reasoning.summary !== undefined ||
+    reasoning.providerRaw === true ||
+    reasoning.label !== undefined ||
+    reasoning.privateContinuations === undefined ||
+    reasoning.privateContinuations.length === 0
+  );
 }
 
 function shouldShowReasoningSummary(
@@ -477,6 +560,25 @@ function toToolItem(
   }
 
   return item;
+}
+
+function toStepItem(step: AgentUXStepState): OrderedTimelineItem<AgentUXStepTimelineItem> {
+  return {
+    kind: "step",
+    id: step.stepId,
+    label: step.label,
+    stepKind: step.kind,
+    status: step.status,
+    summary: step.summary,
+    scope: step.scope,
+    assessment: step.assessment,
+    createdAt: step.startedAt,
+    updatedAt: step.updatedAt,
+    order: {
+      at: step.startedAt,
+      priority: 15,
+    },
+  };
 }
 
 function toArtifactItem(artifact: AgentUXArtifactState): OrderedTimelineItem<AgentUXArtifactTimelineItem> {

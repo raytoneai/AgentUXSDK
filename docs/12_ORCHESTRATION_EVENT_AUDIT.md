@@ -52,8 +52,8 @@ framework.lifecycle
 
 这些是未来可评估的通用能力，不是 LangChain 专属功能：
 
-- 更明确的 node / scope / subgraph metadata，用于并行 agent step 和嵌套运行。
-- 更通用的人类介入 interrupt / resume 语义，覆盖 tool approval 之外的暂停点。
+- 更明确的 node / scope / subgraph metadata，用于并行 agent step 和嵌套运行。**Addressed in `handover.md` Pause + Assessment plan via `step.started.scope = { kind, index, parentStepId }` + `render-core.groupTimelineByScope()`.**
+- 更通用的人类介入 interrupt / resume 语义，覆盖 tool approval 之外的暂停点。**Addressed in `handover.md` Pause + Assessment plan via `run.awaiting_input { reason, assessment?, resume? }` + reducer implicit resume rule.**
 - state update 到用户可读 progress 的推荐映射策略。
 - custom framework payload 到 `artifact.*`、`state.*` 或 product-defined renderer 的边界。
 

@@ -218,6 +218,182 @@ describe("Agent UX runtime reducer behavior", () => {
     });
   });
 
+  it("treats run.awaiting_input as resumable and resumes on the next non-heartbeat event", () => {
+    const pausedState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.runAwaitingInput(meta(2), {
+        reason: "verification_failed",
+        message: "Verification failed. Choose whether to retry.",
+        assessment: {
+          outcome: "needs_user_decision",
+          summary: "Verification failed.",
+          checks: [
+            {
+              key: "build",
+              label: "Build",
+              passed: false,
+              required: true,
+            },
+          ],
+        },
+        resume: {
+          allowed: true,
+          prompt: "Retry after fixing the build?",
+        },
+      }),
+      agentUXEventBuilders.heartbeat(meta(3), {
+        serverTime: 1760000020100,
+        context: {
+          tokenEstimate: 2048,
+          contextWindow: 8192,
+          lastCompactedAt: 1760000015000,
+          lastCompactionRemovedTurns: 6,
+        },
+      }),
+    ]);
+
+    expect(pausedState.runs.run_inline).toMatchObject({
+      status: "awaiting_input",
+      assessment: {
+        outcome: "needs_user_decision",
+        summary: "Verification failed.",
+      },
+      awaitingInput: {
+        reason: "verification_failed",
+        message: "Verification failed. Choose whether to retry.",
+        resume: {
+          allowed: true,
+          prompt: "Retry after fixing the build?",
+        },
+      },
+      heartbeatContext: {
+        tokenEstimate: 2048,
+        contextWindow: 8192,
+        lastCompactedAt: 1760000015000,
+        lastCompactionRemovedTurns: 6,
+      },
+    });
+
+    const resumedState = replayAgentUXEvents([
+      ...[
+        agentUXEventBuilders.runStarted(meta(1), {}),
+        agentUXEventBuilders.runAwaitingInput(meta(2), {
+          reason: "verification_failed",
+          assessment: {
+            outcome: "needs_user_decision",
+            summary: "Verification failed.",
+          },
+          resume: { allowed: true },
+        }),
+        agentUXEventBuilders.heartbeat(meta(3), {
+          serverTime: 1760000020100,
+        }),
+      ],
+      agentUXEventBuilders.textStarted(meta(4, { messageId: "msg_resume" }), {
+        textId: "txt_resume",
+        role: "assistant",
+      }),
+    ]);
+
+    expect(resumedState.runs.run_inline?.status).toBe("running");
+    expect(resumedState.runs.run_inline?.awaitingInput).toBeUndefined();
+    expect(resumedState.runs.run_inline?.messages.msg_resume?.status).toBe("streaming");
+  });
+
+  it("finishes directly from awaiting_input without notifying a transient running state", () => {
+    const runtime = createAgentUXRuntime();
+    const seen: string[] = [];
+    runtime.subscribe((state) => {
+      seen.push(state.runs.run_inline?.status ?? "none");
+    });
+
+    runtime.dispatchMany([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.runAwaitingInput(meta(2), {
+        reason: "max_iterations",
+        assessment: {
+          outcome: "needs_user_decision",
+          summary: "Reached the iteration limit.",
+        },
+        resume: { allowed: true },
+      }),
+      agentUXEventBuilders.runFinished(meta(3), {
+        assessment: {
+          outcome: "cancelled",
+          summary: "User ended the run.",
+        },
+      }),
+    ]);
+
+    expect(seen).toEqual(["running", "awaiting_input", "finished"]);
+    expect(runtime.getState().runs.run_inline).toMatchObject({
+      status: "finished",
+      assessment: {
+        outcome: "cancelled",
+        summary: "User ended the run.",
+      },
+    });
+  });
+
+  it("stores step assessments without inventing awaiting_input status", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.stepStarted(meta(2), {
+        stepId: "step_verify",
+        label: "Verify",
+        kind: "verification",
+        scope: {
+          kind: "verification",
+          parentStepId: "step_loop",
+        },
+      }),
+      agentUXEventBuilders.stepFinished(meta(3), {
+        stepId: "step_verify",
+        status: "success",
+        assessment: {
+          outcome: "success",
+          summary: "Verification completed with a soft warning.",
+          checks: [
+            {
+              key: "docs",
+              label: "Docs updated",
+              passed: false,
+              required: false,
+              detail: "Soft warning only.",
+            },
+          ],
+        },
+      }),
+    ]);
+
+    expect(state.runs.run_inline).toMatchObject({
+      status: "running",
+      assessment: {
+        outcome: "success",
+        summary: "Verification completed with a soft warning.",
+      },
+      steps: {
+        step_verify: {
+          scope: {
+            kind: "verification",
+            parentStepId: "step_loop",
+          },
+          assessment: {
+            checks: [
+              {
+                key: "docs",
+                label: "Docs updated",
+                passed: false,
+                required: false,
+                detail: "Soft warning only.",
+              },
+            ],
+          },
+        },
+      },
+    });
+  });
+
   it("applies merge and JSON state patches while recording custom patches", () => {
     const state = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), {}),
@@ -371,6 +547,56 @@ describe("Agent UX runtime reducer behavior", () => {
           value: "opaque-continuation",
           provider: "lmstudio",
           createdAt: 1760000020005,
+        },
+      ],
+    });
+  });
+
+  it("marks private-only reasoning as non-public until a public reasoning event arrives", () => {
+    const privateOnlyState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningPrivate(meta(2), {
+        reasoningId: "rsn_private_first",
+        kind: "signature",
+        value: "opaque-signature",
+        provider: "anthropic",
+      }),
+    ]);
+
+    expect(privateOnlyState.runs.run_inline?.reasoning.rsn_private_first).toMatchObject({
+      hasPublicSignal: false,
+      privateContinuations: [
+        {
+          kind: "signature",
+          value: "opaque-signature",
+          provider: "anthropic",
+          createdAt: 1760000020002,
+        },
+      ],
+    });
+
+    const publicState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningPrivate(meta(2), {
+        reasoningId: "rsn_private_first",
+        kind: "signature",
+        value: "opaque-signature",
+        provider: "anthropic",
+      }),
+      agentUXEventBuilders.reasoningStatus(meta(3), {
+        reasoningId: "rsn_private_first",
+        status: "thinking",
+      }),
+    ]);
+
+    expect(publicState.runs.run_inline?.reasoning.rsn_private_first).toMatchObject({
+      hasPublicSignal: true,
+      privateContinuations: [
+        {
+          kind: "signature",
+          value: "opaque-signature",
+          provider: "anthropic",
+          createdAt: 1760000020002,
         },
       ],
     });

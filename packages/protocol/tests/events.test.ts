@@ -53,12 +53,41 @@ const builderCases: BuilderCase[] = [
       }),
   },
   {
+    type: "run.awaiting_input",
+    build: (meta) =>
+      agentUXEventBuilders.runAwaitingInput(meta, {
+        reason: "verification_failed",
+        message: "Verification failed. Choose whether to retry.",
+        assessment: {
+          outcome: "needs_user_decision",
+          summary: "Verification failed.",
+          checks: [
+            {
+              key: "build",
+              label: "Build",
+              passed: false,
+              required: true,
+              detail: "Type error.",
+            },
+          ],
+        },
+        resume: {
+          allowed: true,
+          prompt: "Retry after fixing the build?",
+        },
+      }),
+  },
+  {
     type: "step.started",
     build: (meta) =>
       agentUXEventBuilders.stepStarted(meta, {
         stepId: "step_1",
         label: "Planning",
         kind: "planning",
+        scope: {
+          kind: "loop_iteration",
+          index: 1,
+        },
       }),
   },
   {
@@ -67,6 +96,10 @@ const builderCases: BuilderCase[] = [
       agentUXEventBuilders.stepFinished(meta, {
         stepId: "step_1",
         status: "success",
+        assessment: {
+          outcome: "success",
+          summary: "Step passed.",
+        },
       }),
   },
   {
@@ -307,6 +340,12 @@ const builderCases: BuilderCase[] = [
     build: (meta) =>
       agentUXEventBuilders.heartbeat(meta, {
         serverTime: 1760000001000,
+        context: {
+          tokenEstimate: 1200,
+          contextWindow: 8192,
+          lastCompactedAt: 1760000000000,
+          lastCompactionRemovedTurns: 4,
+        },
       }),
   },
 ];

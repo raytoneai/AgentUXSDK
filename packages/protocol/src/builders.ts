@@ -17,6 +17,7 @@ import {
   type ReasoningPrivatePayload,
   type ReasoningStatusPayload,
   type ReasoningSummaryPayload,
+  type RunAwaitingInputPayload,
   type RunErrorPayload,
   type RunFinishedPayload,
   type RunStartedPayload,
@@ -74,6 +75,11 @@ export const createRunFinishedEvent = (
 
 export const createRunErrorEvent = (meta: AgentUXEventBuilderMeta, payload: RunErrorPayload) =>
   buildAgentUXEvent("run.error", meta, payload);
+
+export const createRunAwaitingInputEvent = (
+  meta: AgentUXEventBuilderMeta,
+  payload: RunAwaitingInputPayload,
+) => buildAgentUXEvent("run.awaiting_input", meta, payload);
 
 export const createStepStartedEvent = (
   meta: AgentUXEventBuilderMeta,
@@ -208,6 +214,7 @@ export const agentUXEventBuilders = {
   runStarted: createRunStartedEvent,
   runFinished: createRunFinishedEvent,
   runError: createRunErrorEvent,
+  runAwaitingInput: createRunAwaitingInputEvent,
   stepStarted: createStepStartedEvent,
   stepFinished: createStepFinishedEvent,
   textStarted: createTextStartedEvent,

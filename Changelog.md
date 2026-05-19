@@ -4,6 +4,35 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### Pause + Assessment Protocol
+
+Added:
+
+- Added additive `run.awaiting_input` protocol event with `reason ∈ {"verification_failed", "max_iterations", "stuck", "external"}`, optional `message`, optional `assessment`, and optional `resume: { allowed, prompt? }` payload fields. Verification failure, max iterations, severe stuck patterns, external waits, and max-token cycles emit `run.awaiting_input` — never `run.error`.
+- Added `AgentUXAssessment` schema (`outcome`, `summary`, `detail?`, `checks: [{ key, label, passed, required, detail? }]`) attached additively to `run.finished`, `run.awaiting_input`, and `step.finished`.
+- Added `step.started.scope` discriminator (`loop_iteration` / `verification` / `compaction` / `custom`) with optional `index` and `parentStepId`, plus `render-core.groupTimelineByScope()`. No new `loop.*` event family.
+- Added `heartbeat.payload.context` with token estimate, context window, and compaction telemetry instead of dedicated runtime observation events.
+- Added `awaiting_input` to `AgentUXRunStatus` and the render-core view-model status. The reducer implicitly transitions `awaiting_input → running` on the next non-heartbeat event; no `run.resumed` event exists.
+- Added `{ historical, active }` message split helpers in `@agent-ux/react`, `@agent-ux/vue`, and `@agent-ux/svelte`, keeping historical message references stable while the active streaming message updates.
+- Added `fixtures/events/pause-assessment.events.jsonl` covering awaiting input reasons, required/optional assessment checks, scoped step nesting, and heartbeat context telemetry.
+
+Kept out:
+
+- Did not add `run.stalled` / `loop.iteration` / `loop.compaction` / `agent.stuck` / dedicated verification event families. Non-terminal observations use `step.finished.assessment.checks` with `required: false` failed checks as soft warnings.
+- Did not add a protocol-level `run.resumed` event.
+- `seq` + dedupe primitives stay untouched in this plan; remote transport, replay sinks, and devtools work track those changes separately.
+
+Source:
+
+- Comparison against the in-process ArtifactOS (iRuidong) harness `TaskEvent` model — five terminal signals via `decideTerminal`, `CompletionAssessment` with required/optional checks, and controller-level `agent.iteration` / `agent.compaction` / `agent.stuck` / `agent.narration` / `agent.verification.*` observability events.
+- Codex review of the initial proposal corrected the event name (`run.awaiting_input` over `run.needs_decision`), pushed back on a new `loop.*` event family in favor of `step.scope`, and corrected the conflation of text smoothing with React history memoization.
+
+Verified:
+
+- `npm test -- packages/protocol/tests/events.test.ts packages/protocol/tests/validate.test.ts packages/runtime/tests/runtime.test.ts packages/render-core/tests/render-core.test.ts packages/react/tests/react-hooks.test.ts packages/vue/tests/vue-composables.test.ts packages/svelte/tests/svelte-stores.test.ts` passes with 105 tests.
+- `npm run typecheck` passes.
+- `npm run check` passes with 23 test files and 239 tests.
+
 ### Reasoning / CoT Policy Protocol Refinement
 
 Added:
@@ -18,6 +47,10 @@ Changed:
 
 - Documented the split between request/control, capture/serialization, display, and persistence/logging for reasoning.
 - Deprecated new use of `reasoning.summary.kind = "raw"` and `kind = "encrypted"` in favor of `reasoning.delta kind="debug_raw"` and `reasoning.private`.
+
+Fixed:
+
+- Fixed private-only `reasoning.private` reducer records leaking their `reasoningId` through ordinary render-core view models. Runtime now tracks whether a reasoning record has any public signal before render-core emits a reasoning timeline item.
 
 Kept out:
 

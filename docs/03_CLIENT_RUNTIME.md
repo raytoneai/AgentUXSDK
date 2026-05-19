@@ -57,11 +57,24 @@ export type AgentUXState = {
 
 export type AgentUXRunState = {
   runId: string;
-  status: "idle" | "running" | "cancelling" | "finished" | "error";
+  status: "idle" | "running" | "awaiting_input" | "cancelling" | "finished" | "error";
   title?: string;
   startedAt?: number;
   finishedAt?: number;
   lastSeq: number;
+  assessment?: AgentUXAssessment;
+  awaitingInput?: {
+    reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+    message?: string;
+    resume?: { allowed: boolean; prompt?: string };
+    createdAt: number;
+  };
+  heartbeatContext?: {
+    tokenEstimate?: number;
+    contextWindow?: number;
+    lastCompactedAt?: number;
+    lastCompactionRemovedTurns?: number;
+  };
   messages: Record<string, AgentUXMessageState>;
   steps: Record<string, AgentUXStepState>;
   reasoning: Record<string, AgentUXReasoningState>;
@@ -130,6 +143,7 @@ export type AgentUXReasoningState = {
   summary?: string;
   summaryKind?: "summary" | "thinking" | "debug_raw" | "raw" | "encrypted";
   providerRaw?: boolean;
+  hasPublicSignal?: boolean;
   privateContinuations?: Array<{
     kind: "encrypted" | "signature" | "redacted";
     value: string;
@@ -145,7 +159,18 @@ export type AgentUXReasoningState = {
 
 Runtime 默认策略：reasoning 运行中展开，finished 后根据 policy 自动折叠。
 
-Runtime 必须把 user-visible reasoning 和 opaque continuation 分开保存。Provider raw/debug reasoning 可以存在于 debug state，但默认不能进入普通 view model、transcript、durable logs 或后续模型 history。Encrypted/signature/redacted continuation 应作为 private continuation state 处理，永不渲染。
+Runtime 必须把 user-visible reasoning 和 opaque continuation 分开保存。Provider raw/debug reasoning 可以存在于 debug state，但默认不能进入普通 view model、transcript、durable logs 或后续模型 history。Encrypted/signature/redacted continuation 应作为 private continuation state 处理，永不渲染。`hasPublicSignal` 只由 `reasoning.status` / `reasoning.summary` / `reasoning.delta` 这类公开 reasoning 事件置为 true；单独的 `reasoning.private` 记录必须保持 non-public，供 render-core 从普通 view model 中整体过滤。
+
+## Pause and assessment state
+
+`run.awaiting_input` sets `AgentUXRunState.status = "awaiting_input"` and stores the latest `assessment` plus resumability metadata. The status is non-terminal; `run.finished` and `run.error` remain the only terminal run statuses.
+
+Reducer rules:
+
+- Only an explicit `run.awaiting_input` event can set `awaiting_input`.
+- Any later non-heartbeat event resumes the run by switching `awaiting_input` back to `running`; no `run.resumed` event is required.
+- `run.finished.assessment`, `run.awaiting_input.assessment`, and `step.finished.assessment` all update the latest `run.assessment` in event order. `step.finished.assessment` is also stored on that step, but it never changes run status by itself.
+- `heartbeat.context` stores the latest token estimate and compaction snapshot without creating new observation event families.
 
 ## Reducer 要求
 
@@ -244,6 +269,7 @@ Renderer 最好消费 derived state，而不是原始 state。
 ```ts
 export type AgentUXViewModel = {
   runStatus: AgentUXRunState["status"];
+  assessment?: AgentUXAssessment;
   timeline: AgentUXTimelineItem[];
   activeTools: AgentUXToolCallState[];
   visibleMessages: AgentUXMessageState[];

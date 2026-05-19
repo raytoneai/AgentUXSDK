@@ -87,6 +87,7 @@ export type AgentUXEvent =
   | RunStartedEvent
   | RunFinishedEvent
   | RunErrorEvent
+  | RunAwaitingInputEvent
   | StepStartedEvent
   | StepFinishedEvent
   | TextStartedEvent
@@ -177,6 +178,23 @@ export type ArtifactActionSubmittedEvent = AgentUXClientEventBase<"artifact.acti
 
 ## Run events
 
+Assessments are structured completion summaries that can attach to terminal-shaped events without changing terminal semantics.
+
+```ts
+export type AgentUXAssessment = {
+  outcome: "success" | "needs_user_decision" | "incomplete" | "cancelled";
+  summary: string;
+  detail?: string;
+  checks?: Array<{
+    key: string;
+    label: string;
+    passed: boolean;
+    required: boolean;
+    detail?: string;
+  }>;
+};
+```
+
 ```ts
 export type RunStartedEvent = AgentUXEventBase<"run.started", {
   input?: unknown;
@@ -195,6 +213,7 @@ export type RunFinishedEvent = AgentUXEventBase<"run.finished", {
     currency?: string;
     webSearchRequests?: number;
   };
+  assessment?: AgentUXAssessment;
   metadata?: AgentUXPayloadMetadata;
 }>;
 
@@ -206,7 +225,17 @@ export type RunErrorEvent = AgentUXEventBase<"run.error", {
   developerMessage?: string;
   raw?: unknown;
 }>;
+
+export type RunAwaitingInputEvent = AgentUXEventBase<"run.awaiting_input", {
+  reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+  message?: string;
+  assessment?: AgentUXAssessment;
+  resume?: { allowed: boolean; prompt?: string };
+  metadata?: AgentUXPayloadMetadata;
+}>;
 ```
+
+`run.awaiting_input` is resumable and non-terminal. Use it for verification failure, max iterations, severe stuck patterns, external waits, and max-token cycles. Do not model those conditions as `run.error`; reserve `run.error` for transport, auth, policy, provider, parser, and other failure states that actually terminate the run.
 
 ## Step events
 
@@ -217,14 +246,22 @@ export type StepStartedEvent = AgentUXEventBase<"step.started", {
   stepId: string;
   label: string;
   kind?: "planning" | "retrieval" | "tooling" | "writing" | "verification" | "custom";
+  scope?: {
+    kind: "loop_iteration" | "verification" | "compaction" | "custom";
+    index?: number;
+    parentStepId?: string;
+  };
 }>;
 
 export type StepFinishedEvent = AgentUXEventBase<"step.finished", {
   stepId: string;
   status: "success" | "error" | "cancelled";
   summary?: string;
+  assessment?: AgentUXAssessment;
 }>;
 ```
+
+Loop iteration, verification, and compaction are modeled as `step.started.scope`, not as new event families. A failed optional check in `step.finished.assessment.checks` is a soft warning; it does not pause or terminate the run unless a separate `run.awaiting_input` or terminal run event is emitted.
 
 ## Text events
 
@@ -459,6 +496,12 @@ Heartbeat 可以作为正常 JSON event，也可以在 SSE 中作为 comment lin
 ```ts
 export type HeartbeatEvent = AgentUXEventBase<"heartbeat", {
   serverTime: number;
+  context?: {
+    tokenEstimate?: number;
+    contextWindow?: number;
+    lastCompactedAt?: number;
+    lastCompactionRemovedTurns?: number;
+  };
 }>;
 ```
 

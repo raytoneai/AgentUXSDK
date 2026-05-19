@@ -19,12 +19,13 @@ Execution priority after M27:
 2. Done: decide the ecosystem compatibility policy before release. The `0.1.x` policy is ESM-only, lockstep public package releases, and exact internal dependency pins.
 3. Done: remove the historical LangChain adapter placeholder so it stops looking like an active roadmap signal.
 4. Done: implement the finalized reasoning/CoT policy plan below. This landed before M28 release hardening because it changes protocol semantics and safety boundaries.
-5. Next: implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
-6. Then implement a second request-owning adapter, preferably OpenAI first, to prove `ReasoningRequestPolicy` outside the OpenRouter example before extracting any reusable reference server/harness.
-7. Add a live smoke matrix for real provider paths.
-8. Add production observability hooks for structured errors, metrics, and tracing.
-9. Decide the artifact/UI schema strategy: stay with P0 `markdown`/`card`/`form`, or intentionally move toward an A2UI/OpenUI-compatible subset.
-10. Polish the existing OpenRouter WebUI and React demos rather than starting a new demo.
+5. Done: implement the pause + assessment protocol plan below. This landed before M28 release hardening because it changes run-status semantics (paused/resumable runs) and adds an assessment payload shape that downstream events depend on.
+6. Next: implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
+7. Then implement a second request-owning adapter, preferably OpenAI first, to prove `ReasoningRequestPolicy` outside the OpenRouter example before extracting any reusable reference server/harness.
+8. Add a live smoke matrix for real provider paths.
+9. Add production observability hooks for structured errors, metrics, and tracing.
+10. Decide the artifact/UI schema strategy: stay with P0 `markdown`/`card`/`form`, or intentionally move toward an A2UI/OpenUI-compatible subset.
+11. Polish the existing OpenRouter WebUI and React demos rather than starting a new demo.
 
 Reasoning / CoT final plan after AG-UI comparison, LM Studio probing, and Claude Code review:
 
@@ -90,6 +91,73 @@ Non-negotiable invariants:
 - `display = "summary"` never shows `debug_raw`.
 - UI display switches cannot make uncaptured raw thinking appear; capture is a server/adapter boundary decision.
 
+Pause + Assessment plan after artifacts harness comparison and Codex review:
+
+- Treat "agent paused, awaiting input" as a first-class run status, separate from `finished` and `error`. Verification failure, max iterations, severe stuck patterns, and external waits are pauses, not errors.
+- Treat structured completion assessment (summary, detail, checks with required/optional flags) as a first-class payload shape, attachable additively to multiple terminal-shaped events.
+- Treat agent loop iteration, verification, and compaction as scopes on existing `step.*` events, not as new event families. The SDK stays a protocol, not a harness vocabulary clone.
+- Treat token estimate and compaction telemetry as `heartbeat.context` extensions, not as new runtime observation events.
+- Treat React/Vue/Svelte historical-vs-active message separation as a wrapper concern. The SDK protocol stays unchanged; only wrapper helpers split history from the streaming active message so consumers can memo independently.
+
+Target additive protocol refinement (all non-breaking):
+
+- Add `run.awaiting_input` event:
+  ```ts
+  type RunAwaitingInputPayload = AgentUXPayloadWithMetadata & {
+    reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+    message?: string;
+    assessment?: AgentUXAssessment;
+    resume?: { allowed: boolean; prompt?: string };
+  };
+  ```
+- Add `AgentUXAssessment`:
+  ```ts
+  type AgentUXAssessment = {
+    outcome: "success" | "needs_user_decision" | "incomplete" | "cancelled";
+    summary: string;
+    detail?: string;
+    checks?: Array<{
+      key: string;
+      label: string;
+      passed: boolean;
+      required: boolean;
+      detail?: string;
+    }>;
+  };
+  ```
+- Extend `RunFinishedPayload` with optional `assessment?: AgentUXAssessment`. Extend `StepFinishedPayload` with optional `assessment?: AgentUXAssessment`.
+- Extend `StepStartedPayload` with optional `scope?: { kind: "loop_iteration" | "verification" | "compaction" | "custom"; index?: number; parentStepId?: string }`.
+- Extend `HeartbeatPayload` with optional `context?: { tokenEstimate?: number; contextWindow?: number; lastCompactedAt?: number; lastCompactionRemovedTurns?: number }`.
+
+Target runtime / render-core refinement:
+
+- Extend `AgentUXRunStatus` with `awaiting_input`.
+- Reducer rule: any non-heartbeat event arriving after `run.awaiting_input` flips status back to `running`. No explicit `run.resumed` event.
+- Store the latest `assessment` on `AgentUXRunState`; store the latest `heartbeat.context` snapshot on `AgentUXRunState`.
+- Render-core extends `AgentUXViewModelStatus` with `awaiting_input` and surfaces `assessment` on the view model.
+- Render-core adds `groupTimelineByScope(timeline)` that returns scope-nested timelines using `step.scope.parentStepId`.
+
+Target wrapper refinement (React first, Vue + Svelte parity follow):
+
+- Add a wrapper helper that splits messages into `{ historical, active }`. Historical messages stay referentially stable while the active streaming message updates, so consumers can memo history independently of the active stream.
+
+Implementation plan:
+
+1. Protocol tests first: add fixtures for awaiting_input per reason value, assessment with passing/failing required checks, scoped step nesting (e.g. verification step nested inside a loop_iteration step), and heartbeat with context telemetry.
+2. Extend protocol types, builders, and validators additively. Verify all existing fixtures still validate.
+3. Extend runtime: `awaiting_input` status, implicit resume rule, assessment storage, context snapshot storage.
+4. Extend render-core: view model status, assessment exposure, `groupTimelineByScope()` helper.
+5. Add wrapper `{ historical, active }` message split helper in `@agent-ux/react`, then mirror in `@agent-ux/vue` and `@agent-ux/svelte`.
+6. Document the convention: severe stuck, verification failure, max iterations, and max-tokens cycle emit `run.awaiting_input`, never `run.error`. Reserve `run.error` for transport, auth, policy, and provider failures.
+
+Non-negotiable invariants:
+
+- `run.awaiting_input` is non-terminal and resumable. `run.finished` and `run.error` remain the only terminal events.
+- The reducer never invents `awaiting_input` status from `step.finished.assessment` alone — only an explicit `run.awaiting_input` event triggers the status transition.
+- `step.finished.assessment.checks` entries with `required: false` and `passed: false` are soft warnings. They do not terminate the run, do not change run status, and do not require any wrapper-side action.
+- No new event family for stuck / verification / compaction / nudge in this plan. Non-terminal observations are expressed through `step.*` + `assessment` + `heartbeat.context`.
+- `seq` and dedupe primitives stay untouched in this plan. Remote transport, replay sinks, and devtools work track those changes separately.
+
 Completed:
 
 - The repo is complete through M27.
@@ -102,8 +170,12 @@ Completed:
 - `examples/openrouter-webui` now maps OpenRouter Chat Completions reasoning fields into canonical `reasoning.*` events without leaking raw/encrypted reasoning, plumbs OpenRouter usage extras and provider finish metadata, defends empty `finish_reason=length` as `MODEL_OUTPUT_TRUNCATED`, and maps `finish_reason=content_filter` to a safe `MODEL_OUTPUT_FILTERED` policy error.
 - `@agent-ux/adapters-core` now exposes `ReasoningRequestPolicy`, `ReasoningAdapterOptions`, structured `ReasoningCapability`, and capability-policy validation helpers; the OpenRouter example maps reasoning effort/budget/exclude request policy into the OpenRouter request body.
 - `@agent-ux/protocol` now has additive `reasoning.delta` and `reasoning.private` events with validation, builders, fixtures, and tests. New raw-ish local provider thinking uses `reasoning.delta kind="debug_raw" providerRaw=true`; opaque continuation uses `reasoning.private`.
-- `@agent-ux/runtime` now accumulates streamed reasoning deltas, preserves `summaryKind` and `providerRaw`, and stores private continuation state separately from renderable timeline text.
-- `@agent-ux/render-core` now distinguishes `status`, `summary`, `thinking`, and `debug` display modes. Provider raw/debug reasoning is hidden unless debug display and `showProviderRaw` are both explicitly enabled; `reasoning.private` is never exposed in ordinary view models.
+- `@agent-ux/protocol` now has additive `run.awaiting_input`, `AgentUXAssessment`, `step.started.scope`, and `heartbeat.context` telemetry with validation, builders, fixtures, and tests.
+- `@agent-ux/runtime` now accumulates streamed reasoning deltas, preserves `summaryKind` and `providerRaw`, tracks whether a reasoning record has any public signal, and stores private continuation state separately from renderable timeline text.
+- `@agent-ux/runtime` now treats `awaiting_input` as a non-terminal run status, resumes on the next non-heartbeat event, stores latest assessment state, preserves step assessment/scope, and keeps the latest heartbeat context snapshot.
+- `@agent-ux/render-core` now distinguishes `status`, `summary`, `thinking`, and `debug` display modes. Provider raw/debug reasoning is hidden unless debug display and `showProviderRaw` are both explicitly enabled; records created only by `reasoning.private` are omitted entirely so ordinary view models do not leak the private `reasoningId`.
+- `@agent-ux/render-core` now surfaces `awaiting_input`, run assessment, awaiting-input metadata, step timeline items, and `groupTimelineByScope()`.
+- `@agent-ux/react`, `@agent-ux/vue`, and `@agent-ux/svelte` now expose `{ historical, active }` message split helpers that keep historical message references stable while the active streaming message updates.
 - `@agent-ux/adapters-core` now separates request policy from capture policy and exposes `shouldCaptureProviderRawReasoning`.
 - `@agent-ux/adapters-openai` now handles OpenAI-compatible Chat Completions chunks without a top-level event type and maps local LM Studio/vLLM-style `delta.reasoning_content` only behind explicit debug capture.
 - `examples/openrouter-webui` and `examples/openrouter-react` expose minimal reasoning request controls for auto/off/effort/budget modes and excluding provider reasoning from responses.
@@ -172,6 +244,8 @@ without human npm/legal approval and a confirmed public repository URL.
 - M25 added defensive OpenRouter `finish_reason=content_filter` terminal handling as `run.error code=MODEL_OUTPUT_FILTERED category=policy`, closes partial text before the terminal error, keeps safe provider metadata, and keeps provider raw filter details out of normal canonical/runtime/view-model state.
 - M26 added `@agent-ux/svelte` as a stores-only Svelte wrapper proof over canonical events, runtime state, and render-core view models, with tests for deterministic replay, external runtime replay, readable policy projection, unsubscribe cleanup, timeline projection, and package dependency boundaries.
 - M27 cleared npm release metadata shape blockers for the eleven publishable packages by adding MIT license metadata and package-level `LICENSE` files, repository metadata with package directories, package-level README files, release metadata tests, and `docs/10_NPM_RELEASE.md` publish docs without publishing packages. README usage snippets are now checked against public exports. The hardcoded GitHub repository URL still fails public resolution and must be replaced or confirmed before actual publishing.
+- Post-M27 Pause + Assessment added resumable `run.awaiting_input`, `AgentUXAssessment`, scoped steps, heartbeat context telemetry, runtime implicit resume behavior, render-core assessment/scope projection, and React/Vue/Svelte historical-vs-active message split helpers.
+- Anthropic live dogfood follow-up fixed a private-only `reasoning.private` leak: runtime now tracks public reasoning signals, and render-core omits records created only by private continuation data so ordinary view models do not expose the private `reasoningId`.
 
 Latest verification:
 
@@ -185,7 +259,7 @@ Result:
 build passed
 typecheck passed
 23 test files passed
-225 tests passed
+239 tests passed
 ```
 
 Latest release dry-runs remain from M27: `npm run pack:dry-run` and `npm run publish:dry-run` passed for the eleven publishable packages with README/LICENSE files.
@@ -205,17 +279,17 @@ assistant text: Agent UX live smoke ok
 
 Core packages:
 
-- `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures, additive reasoning delta/private events, reasoning summary kind, and extended usage metadata.
+- `@agent-ux/protocol`: canonical downstream event types, upstream client event types, minimal UI artifact schemas, builders, parser, validator, fixtures, additive reasoning delta/private events, resumable awaiting-input events, assessment payloads, scoped steps, heartbeat context telemetry, reasoning summary kind, and extended usage metadata.
 - `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, writer helpers, client helper, EventSource-compatible GET resume metadata, browser message ingestion, seq gap buffering/recovery, transport/model stall detection, transport-stall reconnect, bounded reconnect attempts, and user-wait-aware model stall pausing for approval/capability attach states.
-- `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state, streamed reasoning delta accumulation, and private reasoning continuation state.
-- `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection, and reasoning display policy for status/summary/thinking/debug with provider raw gated behind `showProviderRaw`.
+- `@agent-ux/runtime`: reducer/state, replay, seq ordering, dedupe/gap tracking, visibility policy, state patches, smoother, run-scoped capability state, streamed reasoning delta accumulation, private reasoning continuation state with public-signal tracking, awaiting-input resume behavior, assessments, scoped steps, and heartbeat context snapshots.
+- `@agent-ux/render-core`: headless view model, timeline derivation, visibility filtering, text/code segmentation, validated UI artifact data on artifact timeline items, capability tray projection, awaiting-input/assessment projection, scoped step grouping, and reasoning display policy for status/summary/thinking/debug with provider raw gated behind `showProviderRaw` and private-only reasoning records omitted.
 - `@agent-ux/adapters-core`: provider-neutral normalized chunk contract, lifecycle synthesis, tool arg buffering, error normalization, reasoning request policy types, reasoning capture policy helpers, and structured reasoning capability declarations.
 - `@agent-ux/adapters-openai`: mock/recorded Responses-style adapter coverage, OpenAI-compatible proxy error wrapper normalization, and OpenAI-compatible Chat Completions `delta.reasoning_content` debug capture.
 - `@agent-ux/adapters-anthropic`: Messages stream adapter coverage for text streaming, content block lifecycle, streamed `tool_use` input JSON, approval handoff, provider error normalization, Anthropic-compatible proxy error wrappers, live bad-auth normalization, usage metadata, and raw/private reasoning-like field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
 - `@agent-ux/adapters-gemini`: GenerateContent stream adapter coverage for raw response chunks, text streaming, full function-call arguments, approval handoff, provider error normalization, Gemini-compatible proxy error wrappers, live Google status/reason error mapping, cumulative usage metadata, stable seq generation, and unknown/private provider field filtering. Live fixtures are sanitized and replayed offline; no SDK or live network call is required by tests.
-- `@agent-ux/react`: hooks-only React wrapper proof exposing `useAgentUXRuntime`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps React as a peer dependency.
-- `@agent-ux/vue`: composables-only Vue wrapper proof exposing `useAgentUXRuntime`, `useAgentUXState`, `useAgentUXViewModel`, and `useAgentUXReplay`; depends on protocol/runtime/render-core only and keeps Vue as a peer dependency.
-- `@agent-ux/svelte`: stores-only Svelte wrapper proof exposing `createAgentUXRuntime`, `createAgentUXStateStore`, `createAgentUXViewModelStore`, and `createAgentUXReplayStore`; depends on protocol/runtime/render-core only and keeps Svelte as a peer dependency.
+- `@agent-ux/react`: hooks-only React wrapper proof exposing `useAgentUXRuntime`, `useAgentUXViewModel`, `useAgentUXReplay`, and message split helpers; depends on protocol/runtime/render-core only and keeps React as a peer dependency.
+- `@agent-ux/vue`: composables-only Vue wrapper proof exposing `useAgentUXRuntime`, `useAgentUXState`, `useAgentUXViewModel`, `useAgentUXReplay`, and message split helpers; depends on protocol/runtime/render-core only and keeps Vue as a peer dependency.
+- `@agent-ux/svelte`: stores-only Svelte wrapper proof exposing `createAgentUXRuntime`, `createAgentUXStateStore`, `createAgentUXViewModelStore`, `createAgentUXReplayStore`, and message split helpers; depends on protocol/runtime/render-core only and keeps Svelte as a peer dependency.
 
 Release surface:
 
@@ -588,4 +662,4 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 
 ### Historical resume note
 
-M23, M24, M25, M26, M27, and the reasoning/CoT policy refinement have been implemented and verified with `npm run check`. Do not resume by starting M23 P0 again; use the recommended M28 release hardening goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.
+M23, M24, M25, M26, M27, the reasoning/CoT policy refinement, and the Pause + Assessment protocol have been implemented and verified with `npm run check`. Do not resume by starting M23 P0 again; use the recommended M28 release hardening goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.

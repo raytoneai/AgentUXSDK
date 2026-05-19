@@ -91,7 +91,13 @@ Renderer wrapper 应消费 view model，不直接消费 runtime raw state。
 
 ```ts
 export type AgentUXViewModel = {
-  status: "idle" | "running" | "stalled" | "finished" | "error";
+  status: "idle" | "running" | "awaiting_input" | "stalled" | "finished" | "error";
+  assessment?: AgentUXAssessment;
+  awaitingInput?: {
+    reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+    message?: string;
+    resume?: { allowed: boolean; prompt?: string };
+  };
   timeline: AgentUXTimelineItem[];
   composer?: AgentUXComposerState;
   connection?: AgentUXConnectionView;
@@ -104,10 +110,15 @@ Timeline item：
 export type AgentUXTimelineItem =
   | { kind: "message"; id: string; text: string; format: "markdown" | "plain"; streaming: boolean }
   | { kind: "reasoning"; id: string; label?: string; summary?: string; open: boolean; status: string }
+  | { kind: "step"; id: string; label: string; status: string; scope?: AgentUXStepScope; assessment?: AgentUXAssessment }
   | { kind: "tool"; id: string; title: string; status: string; preview?: string; open: boolean }
   | { kind: "artifact"; id: string; title?: string; kind: string; status: string }
   | { kind: "error"; id: string; message: string; retryable: boolean };
 ```
+
+`groupTimelineByScope(timeline)` can nest step timeline items by `step.scope.parentStepId`. This keeps loop iteration, verification, and compaction display as renderer structure rather than protocol event families.
+
+`awaiting_input` should be displayed as a paused/resumable run state, not as a terminal error. The view model surfaces the latest `assessment` so UIs can show required failed checks separately from optional soft warnings.
 
 ## Reasoning UX
 
@@ -120,6 +131,7 @@ export type AgentUXTimelineItem =
 - 不默认展示 raw chain-of-thought。
 - debug mode 只有在 `showProviderRaw = true` 且事件被标记为 provider raw/debug raw 时，才可以显示 LM Studio/vLLM 等本地模型返回的 raw-ish reasoning。
 - opaque continuation，例如 encrypted reasoning content、signature、redacted thinking，永远不进入普通 timeline。
+- 仅由 `reasoning.private` 创建的 runtime reasoning 记录不是公开 reasoning 信号，普通 view model 必须整体省略它，不能泄露 `reasoningId`。
 
 Policy 边界：
 
@@ -210,6 +222,7 @@ React/Vue/Svelte wrapper 只能做：
 - subscribe runtime state。
 - render view model。
 - 绑定用户操作，例如 retry、approve、cancel。
+- split `{ historical, active }` messages for memoization so a streaming active message does not force consumers to rerender stable history.
 
 Wrapper 不应该做：
 
@@ -239,6 +252,8 @@ Wrapper 不应该做：
 6. code fence 未闭合时不破坏 view model。
 7. wrapper 不 import provider adapter。
 8. wrapper 不 import SSE transport，除非是 example app。
+9. `awaiting_input` view model status and assessment are surfaced without creating an error item。
+10. scoped steps can be grouped by `parentStepId`。
 
 ## 不要做的事
 

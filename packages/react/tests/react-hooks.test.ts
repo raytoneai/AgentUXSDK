@@ -17,10 +17,12 @@ import {
 
 import {
   useAgentUXReplay,
+  useAgentUXMessageSplit,
   useAgentUXRuntime,
   useAgentUXViewModel,
   type UseAgentUXReplayResult,
 } from "../src/index";
+import type { AgentUXMessageTimelineItem } from "@agent-ux/render-core";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -210,7 +212,64 @@ describe("@agent-ux/react hooks", () => {
     expect(nowReads).toBe(0);
     expect(externalRuntime.getState().runs.run_react?.lastSeq).toBe(5);
   });
+
+  it("keeps historical message references stable while the active message updates", () => {
+    const splits: ReturnType<typeof useAgentUXMessageSplit>[] = [];
+    const finishedMessage = messageItem({
+      id: "msg_done",
+      text: "Done",
+      streaming: false,
+      updatedAt: 10,
+    });
+
+    function Probe({ activeText }: { activeText: string }) {
+      splits.push(
+        useAgentUXMessageSplit([
+          { ...finishedMessage },
+          messageItem({
+            id: "msg_active",
+            text: activeText,
+            streaming: true,
+            updatedAt: activeText.length,
+          }),
+        ]),
+      );
+      return null;
+    }
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(React.createElement(Probe, { activeText: "Hel" }));
+    });
+    act(() => {
+      renderer.update(React.createElement(Probe, { activeText: "Hello" }));
+    });
+
+    expect(splits[0]).toMatchObject({
+      historical: [{ id: "msg_done", text: "Done" }],
+      active: { id: "msg_active", text: "Hel" },
+    });
+    expect(splits[1]).toMatchObject({
+      historical: [{ id: "msg_done", text: "Done" }],
+      active: { id: "msg_active", text: "Hello" },
+    });
+    expect(splits[1]?.historical).toBe(splits[0]?.historical);
+    expect(splits[1]?.active).not.toBe(splits[0]?.active);
+  });
 });
+
+function messageItem(
+  overrides: Pick<AgentUXMessageTimelineItem, "id" | "text" | "streaming" | "updatedAt">,
+): AgentUXMessageTimelineItem {
+  return {
+    kind: "message",
+    format: "plain",
+    role: "assistant",
+    segments: [{ kind: "text", text: overrides.text }],
+    createdAt: 1,
+    ...overrides,
+  };
+}
 
 function createRuntimeStub(onUnsubscribe: () => void): AgentUXRuntime {
   let state = createInitialAgentUXState();

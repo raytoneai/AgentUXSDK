@@ -14,8 +14,10 @@ import {
   type AgentUXSmoothPatch,
 } from "@agent-ux/runtime";
 import type { AgentUXViewModelOptions } from "@agent-ux/render-core";
+import type { AgentUXMessageTimelineItem } from "@agent-ux/render-core";
 
 import {
+  createAgentUXMessageSplitStore,
   createAgentUXReplayStore,
   createAgentUXRuntime,
   createAgentUXStateStore,
@@ -184,7 +186,62 @@ describe("@agent-ux/svelte stores", () => {
 
     result.destroy();
   });
+
+  it("keeps historical message references stable while the active message updates", () => {
+    const finishedMessage = messageItem({
+      id: "msg_done",
+      text: "Done",
+      streaming: false,
+      updatedAt: 10,
+    });
+    const messages = writable([
+      { ...finishedMessage },
+      messageItem({
+        id: "msg_active",
+        text: "Hel",
+        streaming: true,
+        updatedAt: 3,
+      }),
+    ]);
+    const split = createAgentUXMessageSplitStore(messages);
+    const first = get(split);
+
+    expect(first).toMatchObject({
+      historical: [{ id: "msg_done", text: "Done" }],
+      active: { id: "msg_active", text: "Hel" },
+    });
+
+    messages.set([
+      { ...finishedMessage },
+      messageItem({
+        id: "msg_active",
+        text: "Hello",
+        streaming: true,
+        updatedAt: 5,
+      }),
+    ]);
+    const second = get(split);
+
+    expect(second).toMatchObject({
+      historical: [{ id: "msg_done", text: "Done" }],
+      active: { id: "msg_active", text: "Hello" },
+    });
+    expect(second.historical).toBe(first.historical);
+  });
 });
+
+function messageItem(
+  overrides: Pick<AgentUXMessageTimelineItem, "id" | "text" | "streaming" | "updatedAt">,
+): AgentUXMessageTimelineItem {
+  return {
+    kind: "message",
+    format: "plain",
+    role: "assistant",
+    segments: [{ kind: "text", text: overrides.text }],
+    createdAt: 1,
+    ...overrides,
+  };
+}
 
 function createRuntimeStub(onUnsubscribe: () => void): AgentUXRuntime {
   let state = createInitialAgentUXState();

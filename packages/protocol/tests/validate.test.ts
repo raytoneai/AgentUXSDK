@@ -23,6 +23,9 @@ const capabilityGithubFixturePath = fileURLToPath(
 const reasoningPolicyFixturePath = fileURLToPath(
   new URL("../../../fixtures/events/reasoning-policy.events.jsonl", import.meta.url),
 );
+const pauseAssessmentFixturePath = fileURLToPath(
+  new URL("../../../fixtures/events/pause-assessment.events.jsonl", import.meta.url),
+);
 
 const meta: AgentUXEventBuilderMeta = {
   id: "evt_1",
@@ -143,6 +146,119 @@ describe("validateAgentUXEvent", () => {
 
     expect(validateAgentUXEvent(delta)).toEqual({ ok: true, event: delta });
     expect(validateAgentUXEvent(privateEvent)).toEqual({ ok: true, event: privateEvent });
+  });
+
+  it("accepts run awaiting input, assessment, scoped steps, and heartbeat context telemetry", () => {
+    const waiting = agentUXEventBuilders.runAwaitingInput(meta, {
+      reason: "verification_failed",
+      message: "Verification failed. Choose whether to retry.",
+      assessment: {
+        outcome: "needs_user_decision",
+        summary: "Verification failed.",
+        detail: "The required build check did not pass.",
+        checks: [
+          {
+            key: "lint",
+            label: "Lint",
+            passed: true,
+            required: true,
+          },
+          {
+            key: "build",
+            label: "Build",
+            passed: false,
+            required: true,
+            detail: "Type error.",
+          },
+          {
+            key: "docs",
+            label: "Docs updated",
+            passed: false,
+            required: false,
+          },
+        ],
+      },
+      resume: {
+        allowed: true,
+        prompt: "Retry after fixing the build?",
+      },
+    });
+    const scopedStep = agentUXEventBuilders.stepStarted(meta, {
+      stepId: "step_verify",
+      label: "Verify",
+      kind: "verification",
+      scope: {
+        kind: "verification",
+        parentStepId: "step_loop",
+      },
+    });
+    const heartbeat = agentUXEventBuilders.heartbeat(meta, {
+      serverTime: 1760000001000,
+      context: {
+        tokenEstimate: 2048,
+        contextWindow: 8192,
+        lastCompactedAt: 1760000000000,
+        lastCompactionRemovedTurns: 12,
+      },
+    });
+
+    expect(validateAgentUXEvent(waiting)).toEqual({ ok: true, event: waiting });
+    expect(validateAgentUXEvent(scopedStep)).toEqual({ ok: true, event: scopedStep });
+    expect(validateAgentUXEvent(heartbeat)).toEqual({ ok: true, event: heartbeat });
+  });
+
+  it("rejects invalid awaiting input and assessment shapes", () => {
+    const waiting = agentUXEventBuilders.runAwaitingInput(meta, {
+      reason: "verification_failed",
+      assessment: {
+        outcome: "needs_user_decision",
+        summary: "Verification failed.",
+      },
+      resume: { allowed: true },
+    });
+
+    expect(validateAgentUXEvent({
+      ...waiting,
+      payload: { ...waiting.payload, reason: "max_tokens" },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.reason",
+          message: "reason must be one of: verification_failed, max_iterations, stuck, external.",
+        },
+      ]),
+    });
+    expect(validateAgentUXEvent({
+      ...waiting,
+      payload: {
+        ...waiting.payload,
+        assessment: {
+          outcome: "incomplete",
+          checks: [{ key: "build", label: "Build", passed: false, required: true }],
+        },
+      },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.assessment.summary",
+          message: "summary must be a string.",
+        },
+      ]),
+    });
+    expect(validateAgentUXEvent({
+      ...waiting,
+      payload: { ...waiting.payload, resume: { prompt: "Retry?" } },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.resume.allowed",
+          message: "allowed must be a boolean.",
+        },
+      ]),
+    });
   });
 
   it("rejects invalid reasoning delta and private continuation shapes", () => {
@@ -342,6 +458,26 @@ describe("validateAgentUXEvent", () => {
 
     expect(fixtureEvents).toHaveLength(7);
     expect(fixtureEvents.map((event) => validateAgentUXEvent(event).ok)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it("validates the pause and assessment fixture", () => {
+    const fixtureEvents = readFileSync(pauseAssessmentFixturePath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+
+    expect(fixtureEvents).toHaveLength(9);
+    expect(fixtureEvents.map((event) => validateAgentUXEvent(event).ok)).toEqual([
+      true,
+      true,
       true,
       true,
       true,

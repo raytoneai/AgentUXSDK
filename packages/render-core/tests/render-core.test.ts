@@ -18,6 +18,7 @@ import {
 import {
   createAgentUXViewModel,
   defaultAgentUXRenderPolicy,
+  groupTimelineByScope,
   segmentAgentUXText,
 } from "../src/index";
 
@@ -185,6 +186,96 @@ describe("Agent UX render-core view model", () => {
         title: "GitHub",
         status: "suggested",
         reason: "The current task references a GitHub repository.",
+      }),
+    ]);
+  });
+
+  it("surfaces awaiting_input status and the latest assessment", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), { title: "Needs input" }),
+      agentUXEventBuilders.runAwaitingInput(meta(2), {
+        reason: "max_iterations",
+        message: "Reached the iteration limit.",
+        assessment: {
+          outcome: "needs_user_decision",
+          summary: "Reached the iteration limit.",
+        },
+        resume: { allowed: true },
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(state)).toMatchObject({
+      runId: "run_render",
+      title: "Needs input",
+      status: "awaiting_input",
+      assessment: {
+        outcome: "needs_user_decision",
+        summary: "Reached the iteration limit.",
+      },
+      awaitingInput: {
+        reason: "max_iterations",
+        message: "Reached the iteration limit.",
+        resume: { allowed: true },
+      },
+    });
+  });
+
+  it("groups scoped step timeline items by parent step id", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.stepStarted(meta(2), {
+        stepId: "step_loop",
+        label: "Iteration 1",
+        kind: "custom",
+        scope: {
+          kind: "loop_iteration",
+          index: 1,
+        },
+      }),
+      agentUXEventBuilders.stepStarted(meta(3), {
+        stepId: "step_verify",
+        label: "Verify",
+        kind: "verification",
+        scope: {
+          kind: "verification",
+          parentStepId: "step_loop",
+        },
+      }),
+      agentUXEventBuilders.stepFinished(meta(4), {
+        stepId: "step_verify",
+        status: "success",
+        assessment: {
+          outcome: "success",
+          summary: "Verification passed.",
+        },
+      }),
+    ]);
+    const viewModel = createAgentUXViewModel(state);
+
+    expect(viewModel.timeline.map((item) => `${item.kind}:${item.id}`)).toEqual([
+      "step:step_loop",
+      "step:step_verify",
+    ]);
+    expect(groupTimelineByScope(viewModel.timeline)).toEqual([
+      expect.objectContaining({
+        item: expect.objectContaining({
+          kind: "step",
+          id: "step_loop",
+          scope: { kind: "loop_iteration", index: 1 },
+        }),
+        children: [
+          expect.objectContaining({
+            item: expect.objectContaining({
+              kind: "step",
+              id: "step_verify",
+              scope: { kind: "verification", parentStepId: "step_loop" },
+              assessment: {
+                outcome: "success",
+                summary: "Verification passed.",
+              },
+            }),
+          }),
+        ],
       }),
     ]);
   });
@@ -440,6 +531,34 @@ describe("Agent UX render-core view model", () => {
         summary: "Public reasoning summary.",
       }),
     ]);
+  });
+
+  it("does not expose private-only reasoning records through the view model", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningPrivate(meta(2), {
+        reasoningId: "rsn_private_only",
+        kind: "encrypted",
+        value: "opaque-continuation",
+        provider: "anthropic",
+      }),
+    ]);
+
+    expect(state.runs.run_render?.reasoning.rsn_private_only?.privateContinuations).toHaveLength(1);
+
+    const viewModel = createAgentUXViewModel(state, {
+      policy: {
+        reasoning: { show: "debug", showProviderRaw: true },
+        visibility: { show: "debug" },
+      },
+    });
+    const serializedViewModel = JSON.stringify(viewModel);
+
+    expect(viewModel.timeline.map((item) => `${item.kind}:${item.id}`)).not.toContain(
+      "reasoning:rsn_private_only",
+    );
+    expect(serializedViewModel).not.toContain("rsn_private_only");
+    expect(serializedViewModel).not.toContain("opaque-continuation");
   });
 
   it("shows provider-sanctioned thinking only in thinking or debug mode", () => {

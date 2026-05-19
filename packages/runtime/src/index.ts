@@ -1,9 +1,12 @@
 import {
   parseAgentUXEvent,
   validateAgentUXEvent,
+  type AgentUXAssessment,
   type AgentUXEvent,
   type AgentUXEventType,
+  type AgentUXHeartbeatContext,
   type AgentUXPayloadMetadata,
+  type AgentUXStepScope,
   type ReasoningSummaryKind,
   type ReasoningDeltaKind,
   type ReasoningPrivateKind,
@@ -22,7 +25,13 @@ import {
   type TextRole,
 } from "@agent-ux/protocol";
 
-export type AgentUXRunStatus = "idle" | "running" | "cancelling" | "finished" | "error";
+export type AgentUXRunStatus =
+  | "idle"
+  | "running"
+  | "awaiting_input"
+  | "cancelling"
+  | "finished"
+  | "error";
 export type AgentUXMessageStatus = "streaming" | "finished" | "error";
 export type AgentUXStepStatus = "running" | TerminalStatus;
 export type AgentUXToolCallStatus =
@@ -109,8 +118,10 @@ export type AgentUXStepState = {
   stepId: string;
   label: string;
   kind?: StepKind;
+  scope?: AgentUXStepScope;
   status: AgentUXStepStatus;
   summary?: string;
+  assessment?: AgentUXAssessment;
   startedAt: number;
   updatedAt: number;
   finishedAt?: number;
@@ -124,6 +135,7 @@ export type AgentUXReasoningState = {
   summary?: string;
   summaryKind?: ReasoningSummaryKind | ReasoningDeltaKind;
   providerRaw?: boolean;
+  hasPublicSignal?: boolean;
   privateContinuations?: AgentUXReasoningPrivateContinuationState[];
   collapsed: boolean;
   startedAt: number;
@@ -206,6 +218,14 @@ export type AgentUXCapabilityState = {
   visibility?: AgentUXVisibility;
 };
 
+export type AgentUXAwaitingInputState = {
+  reason: Extract<AgentUXEvent, { type: "run.awaiting_input" }>["payload"]["reason"];
+  message?: string;
+  resume?: Extract<AgentUXEvent, { type: "run.awaiting_input" }>["payload"]["resume"];
+  createdAt: number;
+  visibility?: AgentUXVisibility;
+};
+
 export type AgentUXStatePatchRecord = {
   patch: unknown;
   format: "json-patch" | "merge-patch" | "custom";
@@ -221,6 +241,9 @@ export type AgentUXRunState = {
   finishedAt?: number;
   lastSeq: number;
   usage?: AgentUXUsage;
+  assessment?: AgentUXAssessment;
+  awaitingInput?: AgentUXAwaitingInputState;
+  heartbeatContext?: AgentUXHeartbeatContext;
   metadata?: Record<string, unknown>;
   messages: Record<string, AgentUXMessageState>;
   texts: Record<string, AgentUXTextState>;
@@ -361,6 +384,14 @@ export function applyAgentUXEvent(
       expectedSeq: run.lastSeq + 1,
       receivedSeq: event.seq,
     });
+  }
+
+  if (run.status === "awaiting_input" && event.type !== "heartbeat" && event.type !== "run.awaiting_input") {
+    run = {
+      ...run,
+      status: "running",
+      awaitingInput: undefined,
+    };
   }
 
   if (isTerminalRunStatus(run.status) && event.type !== "heartbeat") {
@@ -589,6 +620,8 @@ function reduceRunEvent(
           finishedAt: event.ts,
           updatedAt: event.ts,
           usage: event.payload.usage ?? run.usage,
+          assessment: event.payload.assessment ?? run.assessment,
+          awaitingInput: undefined,
           metadata: event.payload.metadata ?? run.metadata,
         },
         event,
@@ -601,11 +634,24 @@ function reduceRunEvent(
           status: "error",
           finishedAt: event.ts,
           updatedAt: event.ts,
+          awaitingInput: undefined,
           errors: [...run.errors, error],
         },
         event,
       );
     }
+    case "run.awaiting_input":
+      return stampRun(
+        {
+          ...run,
+          status: "awaiting_input",
+          updatedAt: event.ts,
+          assessment: event.payload.assessment ?? run.assessment,
+          awaitingInput: awaitingInputToState(event),
+          metadata: event.payload.metadata ?? run.metadata,
+        },
+        event,
+      );
     case "step.started":
       return stampRun(upsertStepStarted(run, event), event);
     case "step.finished":
@@ -683,6 +729,7 @@ function reduceRunEvent(
       return stampRun(
         {
           ...run,
+          heartbeatContext: event.payload.context ?? run.heartbeatContext,
           updatedAt: event.ts,
         },
         event,
@@ -699,8 +746,10 @@ function upsertStepStarted(
     stepId: event.payload.stepId,
     label: event.payload.label,
     kind: event.payload.kind ?? existing?.kind,
+    scope: event.payload.scope ?? existing?.scope,
     status: "running",
     summary: existing?.summary,
+    assessment: existing?.assessment,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,
     finishedAt: existing?.finishedAt,
@@ -723,8 +772,10 @@ function upsertStepFinished(
     stepId: event.payload.stepId,
     label: existing?.label ?? event.payload.stepId,
     kind: existing?.kind,
+    scope: existing?.scope,
     status: event.payload.status,
     summary: event.payload.summary ?? existing?.summary,
+    assessment: event.payload.assessment ?? existing?.assessment,
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,
     finishedAt: event.ts,
@@ -734,6 +785,7 @@ function upsertStepFinished(
   return {
     ...run,
     updatedAt: event.ts,
+    assessment: event.payload.assessment ?? run.assessment,
     steps: { ...run.steps, [step.stepId]: step },
   };
 }
@@ -826,6 +878,7 @@ function upsertReasoningStatus(
     summary: existing?.summary,
     summaryKind: existing?.summaryKind,
     providerRaw: existing?.providerRaw,
+    hasPublicSignal: true,
     privateContinuations: existing?.privateContinuations,
     collapsed: event.payload.status === "done" ? (existing?.collapsed ?? true) : false,
     startedAt: existing?.startedAt ?? event.ts,
@@ -852,7 +905,8 @@ function upsertReasoningSummary(
     label: existing?.label,
     summary: event.payload.summary,
     summaryKind: event.payload.kind ?? "summary",
-    providerRaw: existing?.providerRaw ?? event.payload.kind === "raw",
+    providerRaw: existing?.providerRaw ?? (event.payload.kind === "raw"),
+    hasPublicSignal: true,
     privateContinuations: existing?.privateContinuations,
     collapsed: existing?.collapsed ?? false,
     startedAt: existing?.startedAt ?? event.ts,
@@ -880,6 +934,7 @@ function upsertReasoningDelta(
     summary: `${existing?.summary ?? ""}${event.payload.delta}`,
     summaryKind: event.payload.kind,
     providerRaw: (existing?.providerRaw ?? false) || event.payload.providerRaw === true,
+    hasPublicSignal: true,
     privateContinuations: existing?.privateContinuations,
     collapsed: existing?.collapsed ?? false,
     startedAt: existing?.startedAt ?? event.ts,
@@ -914,6 +969,7 @@ function upsertReasoningPrivate(
     summary: existing?.summary,
     summaryKind: existing?.summaryKind,
     providerRaw: existing?.providerRaw,
+    hasPublicSignal: existing?.hasPublicSignal ?? false,
     privateContinuations: [...(existing?.privateContinuations ?? []), continuation],
     collapsed: existing?.collapsed ?? false,
     startedAt: existing?.startedAt ?? event.ts,
@@ -942,6 +998,7 @@ function upsertReasoningFinished(
     summary: existing?.summary,
     summaryKind: existing?.summaryKind,
     providerRaw: existing?.providerRaw,
+    hasPublicSignal: existing?.hasPublicSignal ?? false,
     privateContinuations: existing?.privateContinuations,
     collapsed: event.payload.collapsedByDefault ?? policy.collapseReasoningAfterFinish,
     startedAt: existing?.startedAt ?? event.ts,
@@ -1468,6 +1525,18 @@ function withConnection(state: AgentUXState, event: AgentUXEvent): AgentUXState 
 
 function isTerminalRunStatus(status: AgentUXRunStatus): status is "finished" | "error" {
   return status === "finished" || status === "error";
+}
+
+function awaitingInputToState(
+  event: Extract<AgentUXEvent, { type: "run.awaiting_input" }>,
+): AgentUXAwaitingInputState {
+  return {
+    reason: event.payload.reason,
+    message: event.payload.message,
+    resume: event.payload.resume,
+    createdAt: event.ts,
+    ...visibilityProperty(event.visibility),
+  };
 }
 
 function runErrorToState(event: Extract<AgentUXEvent, { type: "run.error" }>): AgentUXErrorState {

@@ -10,6 +10,7 @@ export const AGENT_UX_EVENT_TYPES = [
   "run.started",
   "run.finished",
   "run.error",
+  "run.awaiting_input",
   "step.started",
   "step.finished",
   "text.started",
@@ -65,6 +66,24 @@ export const STEP_KINDS = [
 ] as const;
 
 export const TERMINAL_STATUSES = ["success", "error", "cancelled"] as const;
+export const RUN_AWAITING_INPUT_REASONS = [
+  "verification_failed",
+  "max_iterations",
+  "stuck",
+  "external",
+] as const;
+export const ASSESSMENT_OUTCOMES = [
+  "success",
+  "needs_user_decision",
+  "incomplete",
+  "cancelled",
+] as const;
+export const STEP_SCOPE_KINDS = [
+  "loop_iteration",
+  "verification",
+  "compaction",
+  "custom",
+] as const;
 export const TEXT_ROLES = ["assistant"] as const;
 export const TEXT_FORMATS = ["markdown", "plain"] as const;
 
@@ -102,6 +121,9 @@ export const CAPABILITY_DETACHED_REASONS = [
 export type RunErrorCategory = typeof RUN_ERROR_CATEGORIES[number];
 export type StepKind = typeof STEP_KINDS[number];
 export type TerminalStatus = typeof TERMINAL_STATUSES[number];
+export type RunAwaitingInputReason = typeof RUN_AWAITING_INPUT_REASONS[number];
+export type AgentUXAssessmentOutcome = typeof ASSESSMENT_OUTCOMES[number];
+export type StepScopeKind = typeof STEP_SCOPE_KINDS[number];
 export type TextRole = typeof TEXT_ROLES[number];
 export type TextFormat = typeof TEXT_FORMATS[number];
 export type ReasoningStatus = typeof REASONING_STATUSES[number];
@@ -153,6 +175,34 @@ export type AgentUXPayloadWithMetadata = {
   metadata?: AgentUXPayloadMetadata;
 };
 
+export type AgentUXAssessmentCheck = {
+  key: string;
+  label: string;
+  passed: boolean;
+  required: boolean;
+  detail?: string;
+};
+
+export type AgentUXAssessment = {
+  outcome: AgentUXAssessmentOutcome;
+  summary: string;
+  detail?: string;
+  checks?: AgentUXAssessmentCheck[];
+};
+
+export type AgentUXStepScope = {
+  kind: StepScopeKind;
+  index?: number;
+  parentStepId?: string;
+};
+
+export type AgentUXHeartbeatContext = {
+  tokenEstimate?: number;
+  contextWindow?: number;
+  lastCompactedAt?: number;
+  lastCompactionRemovedTurns?: number;
+};
+
 export type RunStartedPayload = AgentUXPayloadWithMetadata & {
   input?: unknown;
   title?: string;
@@ -160,6 +210,7 @@ export type RunStartedPayload = AgentUXPayloadWithMetadata & {
 
 export type RunFinishedPayload = AgentUXPayloadWithMetadata & {
   usage?: AgentUXUsage;
+  assessment?: AgentUXAssessment;
 };
 
 export type RunErrorPayload = AgentUXPayloadWithMetadata & {
@@ -171,16 +222,28 @@ export type RunErrorPayload = AgentUXPayloadWithMetadata & {
   raw?: unknown;
 };
 
+export type RunAwaitingInputPayload = AgentUXPayloadWithMetadata & {
+  reason: RunAwaitingInputReason;
+  message?: string;
+  assessment?: AgentUXAssessment;
+  resume?: {
+    allowed: boolean;
+    prompt?: string;
+  };
+};
+
 export type StepStartedPayload = AgentUXPayloadWithMetadata & {
   stepId: string;
   label: string;
   kind?: StepKind;
+  scope?: AgentUXStepScope;
 };
 
 export type StepFinishedPayload = AgentUXPayloadWithMetadata & {
   stepId: string;
   status: TerminalStatus;
   summary?: string;
+  assessment?: AgentUXAssessment;
 };
 
 export type TextStartedPayload = AgentUXPayloadWithMetadata & {
@@ -359,11 +422,16 @@ export type HeartbeatPayload = AgentUXPayloadWithMetadata & {
    * used for event ordering; `serverTime` also maps to SSE heartbeat comments.
    */
   serverTime: number;
+  context?: AgentUXHeartbeatContext;
 };
 
 export type RunStartedEvent = AgentUXEventBase<"run.started", RunStartedPayload>;
 export type RunFinishedEvent = AgentUXEventBase<"run.finished", RunFinishedPayload>;
 export type RunErrorEvent = AgentUXEventBase<"run.error", RunErrorPayload>;
+export type RunAwaitingInputEvent = AgentUXEventBase<
+  "run.awaiting_input",
+  RunAwaitingInputPayload
+>;
 export type StepStartedEvent = AgentUXEventBase<"step.started", StepStartedPayload>;
 export type StepFinishedEvent = AgentUXEventBase<"step.finished", StepFinishedPayload>;
 export type TextStartedEvent = AgentUXEventBase<"text.started", TextStartedPayload>;
@@ -408,6 +476,7 @@ export type AgentUXEvent =
   | RunStartedEvent
   | RunFinishedEvent
   | RunErrorEvent
+  | RunAwaitingInputEvent
   | StepStartedEvent
   | StepFinishedEvent
   | TextStartedEvent
@@ -440,6 +509,7 @@ export type AgentUXPayloadByType = {
   "run.started": RunStartedPayload;
   "run.finished": RunFinishedPayload;
   "run.error": RunErrorPayload;
+  "run.awaiting_input": RunAwaitingInputPayload;
   "step.started": StepStartedPayload;
   "step.finished": StepFinishedPayload;
   "text.started": TextStartedPayload;

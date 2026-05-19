@@ -52,6 +52,7 @@ fixtures/
     duplicate-seq.events.jsonl
     missing-seq-gap.events.jsonl
     reasoning-policy.events.jsonl
+    pause-assessment.events.jsonl
   client-events/
     tool-approval-submitted.json
   ui-artifacts/
@@ -137,6 +138,9 @@ data: {"protocol":"agent-ux","version":"0.1","id":"evt_2","runId":"run_1","seq":
 - tool args delta append。
 - tool result update。
 - reasoning auto collapse。
+- `run.awaiting_input` sets a resumable paused status, and a later non-heartbeat event resumes to `running`。
+- `step.finished.assessment` soft warnings do not invent paused or terminal run status。
+- `heartbeat.context` stores token estimate and compaction telemetry。
 - run error。
 - run finished 后 late delta。
 
@@ -159,6 +163,9 @@ data: {"protocol":"agent-ux","version":"0.1","id":"evt_2","runId":"run_1","seq":
 - approval view model。
 - error view model。
 - code fence incomplete。
+- awaiting_input view model status and assessment。
+- scoped step grouping by `step.scope.parentStepId`。
+- wrapper `{ historical, active }` message split stability while active streaming text changes。
 
 ## Fake timers
 

@@ -3,6 +3,7 @@ import { derived, readable, type Readable, type Unsubscriber } from "svelte/stor
 import type { AgentUXEvent } from "@agent-ux/protocol";
 import {
   createAgentUXViewModel,
+  type AgentUXMessageTimelineItem,
   type AgentUXViewModel,
   type AgentUXViewModelOptions,
 } from "@agent-ux/render-core";
@@ -30,6 +31,13 @@ export type CreateAgentUXReplayStoreResult = {
   state: Readable<AgentUXState>;
   viewModel: Readable<AgentUXViewModel>;
   destroy(): void;
+};
+
+export type AgentUXMessageSplit<
+  TMessage extends AgentUXMessageTimelineItem = AgentUXMessageTimelineItem,
+> = {
+  historical: TMessage[];
+  active?: TMessage;
 };
 
 export function createAgentUXRuntime(
@@ -76,6 +84,48 @@ export function createAgentUXReplayStore(
   };
 }
 
+export function splitAgentUXMessages<TMessage extends AgentUXMessageTimelineItem>(
+  messages: readonly TMessage[],
+): AgentUXMessageSplit<TMessage> {
+  let activeIndex = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.streaming) {
+      activeIndex = index;
+      break;
+    }
+  }
+
+  if (activeIndex === -1) {
+    return {
+      historical: [...messages],
+    };
+  }
+
+  return {
+    historical: messages.filter((_, index) => index !== activeIndex),
+    active: messages[activeIndex],
+  };
+}
+
+export function createAgentUXMessageSplitStore<TMessage extends AgentUXMessageTimelineItem>(
+  messages: ReadableOrValue<readonly TMessage[]>,
+): Readable<AgentUXMessageSplit<TMessage>> {
+  let previous: AgentUXMessageSplit<TMessage> | undefined;
+
+  return derived(toReadable(messages), ($messages) => {
+    const next = splitAgentUXMessages($messages);
+    const historical = previous && sameHistoricalMessages(previous.historical, next.historical)
+      ? previous.historical
+      : next.historical;
+    const stable = {
+      historical,
+      active: next.active,
+    };
+    previous = stable;
+    return stable;
+  });
+}
+
 function toReadable<T>(value: ReadableOrValue<T>): Readable<T> {
   if (isReadable(value)) {
     return value;
@@ -104,4 +154,27 @@ function once(unsubscribe: Unsubscriber): Unsubscriber {
     active = false;
     unsubscribe();
   };
+}
+
+function sameHistoricalMessages<TMessage extends AgentUXMessageTimelineItem>(
+  left: readonly TMessage[],
+  right: readonly TMessage[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((message, index) => sameMessageForSplit(message, right[index]))
+  );
+}
+
+function sameMessageForSplit(
+  left: AgentUXMessageTimelineItem,
+  right: AgentUXMessageTimelineItem | undefined,
+): boolean {
+  return (
+    right !== undefined &&
+    left.id === right.id &&
+    left.text === right.text &&
+    left.streaming === right.streaming &&
+    left.updatedAt === right.updatedAt
+  );
 }
