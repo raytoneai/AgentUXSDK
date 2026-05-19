@@ -4,6 +4,13 @@ This project is still pre-release. Until package versions are cut, milestone nam
 
 ## Unreleased
 
+### Dogfood Roadmap
+
+Changed:
+
+- Updated the recommended post-kernel execution order to build `examples/agent-run-inspector` before AG-UI bridge work and before M28 release hardening. The inspector should validate AgentUX's canonical runtime/render-core surface with fixtures and live streams before protocol additions are considered.
+- Documented the intended follow-up sequence: Agent Run Inspector, AG-UI bridge spike, research workflow console, then M28 release hardening.
+
 ### Pause + Assessment Protocol
 
 Added:

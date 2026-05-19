@@ -17,6 +17,74 @@ M6 examples
 M7 polish and docs
 ```
 
+## 当前后续顺序
+
+M0-M7 的 SDK kernel 已完成。clear context 后不要从 M0-M7 重新开始。当前下一步是先做 dogfood，再做生态桥接，再回到发布硬化：
+
+```txt
+D1 examples/agent-run-inspector
+D2 examples/ag-ui-bridge or @agent-ux/bridge-ag-ui spike
+D3 research workflow console dogfood app
+M28 release hardening
+```
+
+### D1. Agent Run Inspector
+
+读取：`handover.md` + `docs/03_CLIENT_RUNTIME.md` + `docs/05_RENDERING_UX_POLICY.md`
+
+任务：
+
+- 创建 `examples/agent-run-inspector`，作为 SDK 自测工具而不是营销 demo。
+- 支持 fixture JSONL replay 和粘贴 event stream。
+- 可选支持输入 live SSE URL。
+- 展示 canonical event table、runtime state summary、render-core timeline、scoped step tree。
+- 展示 `awaiting_input`、`assessment`、`heartbeat.context`、state snapshot/patch preview。
+- 展示 reasoning privacy audit，证明 `reasoning.private` 的 value 和 private-only `reasoningId` 不从普通 view model 泄露。
+- 展示 React wrapper `{ historical, active }` message split。
+
+验收：
+
+- 能加载 `fixtures/events/reasoning-policy.events.jsonl` 和 `fixtures/events/pause-assessment.events.jsonl`。
+- 能消费 `scripts/anthropic-pause-assessment-e2e.mjs` 的输出或其保存的 JSONL。
+- 不为 AG-UI `ACTIVITY_*` 或 generic activity 先扩协议；把缺口记录成 Inspector findings。
+- 核心包不新增 React/Vite/browser 依赖。
+
+Codex 指令：
+
+```txt
+Read AGENTS.md, handover.md, docs/03_CLIENT_RUNTIME.md, and docs/05_RENDERING_UX_POLICY.md. Build examples/agent-run-inspector as a dogfood app over the existing protocol/runtime/render-core/React wrapper APIs. It should replay JSONL fixtures, show raw canonical events, timeline, scoped step grouping, awaiting_input, assessment, heartbeat.context, state patches, and a reasoning privacy audit. Do not add protocol events or AG-UI bridge code in this goal.
+```
+
+### D2. AG-UI Bridge Spike
+
+读取：`docs/12_ORCHESTRATION_EVENT_AUDIT.md` + Inspector findings。
+
+任务：
+
+- Map AG-UI text/tool/state/reasoning/encrypted/custom surfaces into AgentUX canonical events.
+- Map AgentUX canonical events back into enough AG-UI events for assistant-ui/CopilotKit compatibility.
+- Decide from Inspector evidence whether AG-UI `ACTIVITY_*` maps to `step.* + state.patch + artifact.*` or needs a future AgentUX surface.
+
+验收：
+
+- Bridge tests cover text, tool calls, state snapshot/delta, reasoning private/encrypted, and activity mapping.
+- No raw/provider reasoning is mapped into safe summary.
+- No core package depends on AG-UI packages unless a dedicated bridge package is created.
+
+### D3. Research Workflow Console
+
+读取：Inspector findings + current example APIs.
+
+任务：
+
+- Build a research/workflow console that naturally stresses long-running tool progress, artifacts, nested verification steps, pauses, and assessment.
+- Prefer this over support triage because support triage can devolve into plain chat and may not exercise scoped steps.
+
+验收：
+
+- Exercises `step.scope.parentStepId`, `tool.call.progress`, `artifact.*`, `run.awaiting_input`, and assessment checks in a realistic flow.
+- Records any render-core/runtime gaps before M28 release hardening.
+
 ## M0. Repo scaffold
 
 读取：`docs/08_PACKAGE_STRUCTURE.md`

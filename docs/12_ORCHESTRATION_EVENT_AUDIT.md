@@ -57,6 +57,19 @@ framework.lifecycle
 - state update 到用户可读 progress 的推荐映射策略。
 - custom framework payload 到 `artifact.*`、`state.*` 或 product-defined renderer 的边界。
 
+## AG-UI 对照后的执行顺序
+
+AG-UI 已经覆盖 text/tool/state/activity/reasoning/encrypted/custom 等互通面，并且被 assistant-ui、CopilotKit、Microsoft Agent Framework 等前端/agent 框架采用。Agent UX SDK 不抢 AG-UI 的生态入口；差异化应保持在更严谨的 canonical UX event、deterministic replay、provider-neutral normalization、隐私边界和 headless render policy。
+
+因此 AG-UI bridge 不应作为下一步第一件事。先做 `examples/agent-run-inspector`，用现有 canonical fixtures 和真实 dogfood stream 验证 AgentUX 自己的 runtime/render-core surface：
+
+- `reasoning-policy.events.jsonl`
+- `pause-assessment.events.jsonl`
+- Anthropic pause/assessment e2e 输出
+- 后续 live SSE streams
+
+Inspector 跑出 evidence 之后，再做 AG-UI bridge。特别是 AG-UI `ACTIVITY_SNAPSHOT` / `ACTIVITY_DELTA` 应该映射为 `step.* + state.patch + artifact.*`，还是需要未来 AgentUX activity surface，必须由 Inspector findings 和真实 UI 消费压力决定，不能先按 AG-UI 形状扩协议。
+
 ## 不要做
 
 不要实现 `@agent-ux/adapters-langchain`。

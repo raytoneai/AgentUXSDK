@@ -20,12 +20,15 @@ Execution priority after M27:
 3. Done: remove the historical LangChain adapter placeholder so it stops looking like an active roadmap signal.
 4. Done: implement the finalized reasoning/CoT policy plan below. This landed before M28 release hardening because it changes protocol semantics and safety boundaries.
 5. Done: implement the pause + assessment protocol plan below. This landed before M28 release hardening because it changes run-status semantics (paused/resumable runs) and adds an assessment payload shape that downstream events depend on.
-6. Next: implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
-7. Then implement a second request-owning adapter, preferably OpenAI first, to prove `ReasoningRequestPolicy` outside the OpenRouter example before extracting any reusable reference server/harness.
-8. Add a live smoke matrix for real provider paths.
-9. Add production observability hooks for structured errors, metrics, and tracing.
-10. Decide the artifact/UI schema strategy: stay with P0 `markdown`/`card`/`form`, or intentionally move toward an A2UI/OpenUI-compatible subset.
-11. Polish the existing OpenRouter WebUI and React demos rather than starting a new demo.
+6. Next: build `examples/agent-run-inspector` as SDK dogfood before M28. The inspector should consume the canonical runtime/render-core surface directly and stress fixtures/live streams before AG-UI bridge design pulls the SDK toward another protocol's shape.
+7. Then build `examples/ag-ui-bridge` or `@agent-ux/bridge-ag-ui` as a compatibility spike after the inspector has validated AgentUX's own canonical surface.
+8. Then build a research workflow console dogfood app. Prefer research over support triage because it naturally stresses long-running tool progress, artifacts, scoped verification steps, `awaiting_input`, and assessment.
+9. Then implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
+10. Then implement a second request-owning adapter, preferably OpenAI first, to prove `ReasoningRequestPolicy` outside the OpenRouter example before extracting any reusable reference server/harness.
+11. Add a live smoke matrix for real provider paths.
+12. Add production observability hooks for structured errors, metrics, and tracing.
+13. Decide the artifact/UI schema strategy: stay with P0 `markdown`/`card`/`form`, or intentionally move toward an A2UI/OpenUI-compatible subset.
+14. Polish the existing OpenRouter WebUI and React demos rather than starting a new demo.
 
 Reasoning / CoT final plan after AG-UI comparison, LM Studio probing, and Claude Code review:
 
@@ -200,6 +203,9 @@ Not completed:
 - Actual npm package publishing.
 - Public repository URL confirmation. The intended repo is now `https://github.com/flamingtonForAI/agent-ux-sdk`, currently private and empty; make it publicly accessible or replace it with the final public source URL before publishing public npm packages.
 - Release process hardening: provenance/signing, CI release automation, per-package changelog strategy, and pre-1.0 semver/deprecation policy.
+- Agent Run Inspector dogfood app. Existing examples prove OpenRouter/WebUI paths, but no app yet consumes the full canonical view-model surface for replay, scoped steps, assessments, awaiting input, heartbeat context, state patches, and reasoning privacy audit.
+- AG-UI bridge. Build only after the inspector validates AgentUX's own canonical UI semantics; do not let AG-UI `ACTIVITY_*` or reasoning message shapes decide AgentUX protocol additions prematurely.
+- Research workflow console dogfood app.
 - Ecosystem compatibility policy is documented for `0.1.x`: packages are ESM-only and internal dependencies are lockstep-pinned to exact versions such as `0.1.0`. Changing to caret ranges, independent versioning, or dual ESM/CJS is a later compatibility decision.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
@@ -210,10 +216,26 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Implement M28 release hardening from handover.md:
-add npm provenance/signing decisions, release automation shape, per-package
-changelog policy, and pre-1.0 semver/deprecation policy. Do not publish
-without human npm/legal approval and a confirmed public repository URL.
+Build examples/agent-run-inspector as SDK dogfood before M28.
+
+Scope:
+- fixture replay from JSONL files and pasted event streams
+- optional live SSE URL input
+- canonical event table with seq/type/visibility filtering
+- runtime state summary and render-core timeline
+- scoped step tree via groupTimelineByScope()
+- run status, awaiting_input, assessment, and heartbeat.context panels
+- state.snapshot/state.patch preview
+- reasoning privacy audit that proves reasoning.private value/id do not leak through ordinary view models
+- React wrapper message split display for { historical, active }
+
+Use existing fixtures first:
+- fixtures/events/reasoning-policy.events.jsonl
+- fixtures/events/pause-assessment.events.jsonl
+- scripts/anthropic-pause-assessment-e2e.mjs output if available
+
+Do not expand the protocol for AG-UI ACTIVITY_* or generic activity events during this goal.
+Record any gaps as inspector findings, then decide bridge/activity shape later.
 ```
 
 ## Completed Milestones
@@ -527,7 +549,7 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## M23 Plan — OpenRouter Reasoning + Field Coverage
 
-Status: M23 and the later M25 content-filter P2 item are implemented. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the M28 release hardening recommendation near the top of this file.
+Status: M23 and the later M25 content-filter P2 item are implemented. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the Agent Run Inspector dogfood recommendation near the top of this file.
 
 Codex consult session: `019e301c-b146-7b53-8369-b08ad119a0a6` (saved at `.context/codex-session-id`; resume with `/codex` if more questions come up).
 
@@ -662,4 +684,4 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 
 ### Historical resume note
 
-M23, M24, M25, M26, M27, the reasoning/CoT policy refinement, and the Pause + Assessment protocol have been implemented and verified with `npm run check`. Do not resume by starting M23 P0 again; use the recommended M28 release hardening goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.
+M23, M24, M25, M26, M27, the reasoning/CoT policy refinement, and the Pause + Assessment protocol have been implemented and verified with `npm run check`. Do not resume by starting M23 P0 again; use the recommended Agent Run Inspector dogfood goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.
