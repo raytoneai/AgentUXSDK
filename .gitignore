@@ -5,6 +5,7 @@ coverage/
 *.log
 .env
 **/.env
+.context/
 
 # 外部参考素材（非 SDK 产物）
 agent-thinking-chain-v1/
