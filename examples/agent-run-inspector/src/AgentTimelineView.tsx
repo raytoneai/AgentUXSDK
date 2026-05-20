@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import type { AgentUXAssessment } from "@agent-ux/protocol";
+import type { AgentUXAssessment, AgentUXUIArtifact, AgentUXUIAction } from "@agent-ux/protocol";
 import type {
   AgentUXArtifactTimelineItem,
   AgentUXErrorTimelineItem,
@@ -20,11 +20,19 @@ export type AgentUXToolApprovalRequest = {
   correlationId?: string;
 };
 
+export type AgentUXArtifactActionRequest = {
+  artifactId: string;
+  actionId: string;
+  correlationId?: string;
+  value?: unknown;
+};
+
 export type AgentTimelineViewProps = {
   viewModel: AgentUXViewModel;
   scopedTimeline: AgentUXScopedTimelineNode[];
   dangerousTools?: ReadonlySet<string>;
   onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+  onArtifactAction: (request: AgentUXArtifactActionRequest) => void;
 };
 
 const defaultDangerousTools = new Set([
@@ -39,6 +47,7 @@ export function AgentTimelineView({
   scopedTimeline,
   dangerousTools = defaultDangerousTools,
   onToolApproval,
+  onArtifactAction,
 }: AgentTimelineViewProps) {
   return (
     <section className="agent-console" aria-label="Agent timeline view">
@@ -68,6 +77,7 @@ export function AgentTimelineView({
               node={node}
               dangerousTools={dangerousTools}
               onToolApproval={onToolApproval}
+              onArtifactAction={onArtifactAction}
             />
           ))
         )}
@@ -80,10 +90,12 @@ function TimelineNode({
   node,
   dangerousTools,
   onToolApproval,
+  onArtifactAction,
 }: {
   node: AgentUXScopedTimelineNode;
   dangerousTools: ReadonlySet<string>;
   onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+  onArtifactAction: (request: AgentUXArtifactActionRequest) => void;
 }) {
   if (node.item.kind === "step") {
     return (
@@ -92,6 +104,7 @@ function TimelineNode({
         childrenNodes={node.children}
         dangerousTools={dangerousTools}
         onToolApproval={onToolApproval}
+        onArtifactAction={onArtifactAction}
       />
     );
   }
@@ -101,6 +114,7 @@ function TimelineNode({
       item={node.item}
       dangerousTools={dangerousTools}
       onToolApproval={onToolApproval}
+      onArtifactAction={onArtifactAction}
     />
   );
 }
@@ -109,10 +123,12 @@ function TimelineItemView({
   item,
   dangerousTools,
   onToolApproval,
+  onArtifactAction,
 }: {
   item: AgentUXTimelineItem;
   dangerousTools: ReadonlySet<string>;
   onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+  onArtifactAction: (request: AgentUXArtifactActionRequest) => void;
 }) {
   switch (item.kind) {
     case "message":
@@ -126,6 +142,7 @@ function TimelineItemView({
           childrenNodes={[]}
           dangerousTools={dangerousTools}
           onToolApproval={onToolApproval}
+          onArtifactAction={onArtifactAction}
         />
       );
     case "tool":
@@ -137,7 +154,7 @@ function TimelineItemView({
         />
       );
     case "artifact":
-      return <ArtifactEntry artifact={item} />;
+      return <ArtifactEntry artifact={item} onArtifactAction={onArtifactAction} />;
     case "error":
       return <ErrorEntry error={item} />;
   }
@@ -170,11 +187,13 @@ function StepGroup({
   childrenNodes,
   dangerousTools,
   onToolApproval,
+  onArtifactAction,
 }: {
   step: AgentUXStepTimelineItem;
   childrenNodes: AgentUXScopedTimelineNode[];
   dangerousTools: ReadonlySet<string>;
   onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+  onArtifactAction: (request: AgentUXArtifactActionRequest) => void;
 }) {
   const open = step.status === "running" || childrenNodes.length > 0 || Boolean(step.assessment);
   return (
@@ -196,6 +215,7 @@ function StepGroup({
                 node={child}
                 dangerousTools={dangerousTools}
                 onToolApproval={onToolApproval}
+                onArtifactAction={onArtifactAction}
               />
             ))}
           </div>
@@ -363,7 +383,13 @@ function CodeSegment({
   );
 }
 
-function ArtifactEntry({ artifact }: { artifact: AgentUXArtifactTimelineItem }) {
+function ArtifactEntry({
+  artifact,
+  onArtifactAction,
+}: {
+  artifact: AgentUXArtifactTimelineItem;
+  onArtifactAction: (request: AgentUXArtifactActionRequest) => void;
+}) {
   return (
     <article className="artifact-entry">
       <header>
@@ -372,7 +398,80 @@ function ArtifactEntry({ artifact }: { artifact: AgentUXArtifactTimelineItem }) 
       </header>
       <p>{artifact.artifactKind}{artifact.uri ? ` - ${artifact.uri}` : ""}</p>
       {artifact.content ? <pre className="artifact-content scrollbar-soft">{artifact.content}</pre> : null}
+      {artifact.data ? (
+        <ArtifactActionCard
+          artifactId={artifact.id}
+          artifact={artifact.data}
+          onArtifactAction={onArtifactAction}
+        />
+      ) : null}
     </article>
+  );
+}
+
+function ArtifactActionCard({
+  artifactId,
+  artifact,
+  onArtifactAction,
+}: {
+  artifactId: string;
+  artifact: AgentUXUIArtifact;
+  onArtifactAction: (request: AgentUXArtifactActionRequest) => void;
+}) {
+  const actions = artifactActions(artifact);
+  if (actions.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="artifact-action-card">
+      <header>
+        <strong>{artifactTitle(artifact)}</strong>
+        <span>{artifact.kind}</span>
+      </header>
+      {artifact.kind === "form" ? (
+        <div className="artifact-form-fields">
+          {artifact.fields.map((field) => (
+            <label key={field.name}>
+              {field.label}
+              {field.type === "boolean" ? (
+                <input type="checkbox" checked={Boolean(field.defaultValue)} readOnly />
+              ) : (
+                <input
+                  value={String(field.defaultValue ?? "")}
+                  type={field.type === "number" ? "number" : "text"}
+                  readOnly
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      ) : null}
+      <div className="artifact-action-row">
+        {actions.map((action) => {
+          const correlationId = action.metadata?.correlationId;
+          return (
+            <button
+              key={action.actionId}
+              type="button"
+              className={action.intent === "primary" ? "primary-action" : undefined}
+              disabled={!correlationId}
+              onClick={() => onArtifactAction({
+                artifactId,
+                actionId: action.actionId,
+                correlationId,
+                value: artifactActionValue(artifact),
+              })}
+            >
+              {action.label}
+            </button>
+          );
+        })}
+      </div>
+      {actions.some((action) => !action.metadata?.correlationId) ? (
+        <p className="approval-warning">Missing artifact action correlationId; client event is disabled.</p>
+      ) : null}
+    </section>
   );
 }
 
@@ -538,6 +637,37 @@ function awaitingTitle(reason: NonNullable<AgentUXViewModel["awaitingInput"]>["r
     case "external":
       return "Waiting on external input";
   }
+}
+
+function artifactActions(artifact: AgentUXUIArtifact): AgentUXUIAction[] {
+  switch (artifact.kind) {
+    case "form":
+      return [artifact.submitAction];
+    case "markdown":
+    case "card":
+      return artifact.actions ?? [];
+  }
+}
+
+function artifactTitle(artifact: AgentUXUIArtifact): string {
+  switch (artifact.kind) {
+    case "form":
+      return artifact.title ?? "Form action";
+    case "card":
+      return artifact.title;
+    case "markdown":
+      return "Markdown action";
+  }
+}
+
+function artifactActionValue(artifact: AgentUXUIArtifact): unknown {
+  if (artifact.kind !== "form") {
+    return undefined;
+  }
+
+  return Object.fromEntries(
+    artifact.fields.map((field) => [field.name, field.defaultValue ?? null]),
+  );
 }
 
 function reasoningKindLabel(

@@ -7,6 +7,7 @@ import {
   AgentUXEvent,
   AgentUXEventType,
   AgentUXVisibility,
+  parseAgentUXEvent,
 } from "@agent-ux/protocol";
 import { useAgentUXMessageSplit, useAgentUXRuntime, useAgentUXViewModel } from "@agent-ux/react";
 import { groupTimelineByScope, type AgentUXScopedTimelineNode, type AgentUXTimelineItem } from "@agent-ux/render-core";
@@ -17,12 +18,22 @@ import {
 } from "@agent-ux/transport-sse";
 
 import basicFixture from "../../../fixtures/events/basic-text.events.jsonl?raw";
+import scenarioArtifactActionFixture from "../../../fixtures/events/scenarios/artifacts-action-correlation.events.jsonl?raw";
+import scenarioAwaitingResumeFixture from "../../../fixtures/events/scenarios/awaiting-resume-heartbeat.events.jsonl?raw";
+import scenarioMessageStabilityFixture from "../../../fixtures/events/scenarios/message-stability-streaming.events.jsonl?raw";
+import scenarioReasoningKindsFixture from "../../../fixtures/events/scenarios/reasoning-kinds.events.jsonl?raw";
+import scenarioScopedStepsFixture from "../../../fixtures/events/scenarios/scoped-steps-assessment.events.jsonl?raw";
+import scenarioToolApprovalFixture from "../../../fixtures/events/scenarios/tool-approval-lifecycle.events.jsonl?raw";
 import pauseAssessmentFixture from "../../../fixtures/events/pause-assessment.events.jsonl?raw";
 import reasoningPolicyFixture from "../../../fixtures/events/reasoning-policy.events.jsonl?raw";
 import researchWorkflowFixture from "../../../fixtures/events/research-workflow-console.events.jsonl?raw";
 import runtimeMixedFixture from "../../../fixtures/events/runtime-mixed.events.jsonl?raw";
 import uiArtifactFixture from "../../../fixtures/events/ui-artifact-form.events.jsonl?raw";
-import { AgentTimelineView, type AgentUXToolApprovalRequest } from "./AgentTimelineView";
+import {
+  AgentTimelineView,
+  type AgentUXArtifactActionRequest,
+  type AgentUXToolApprovalRequest,
+} from "./AgentTimelineView";
 import {
   filterEventRows,
   inspectAgentUXEvents,
@@ -30,7 +41,40 @@ import {
   type InspectorEventFilter,
 } from "./inspector";
 
-const fixtureSources = [
+const scenarioFixtureSources = [
+  {
+    id: "scenario-reasoning-kinds",
+    label: "Reasoning kinds",
+    raw: scenarioReasoningKindsFixture,
+  },
+  {
+    id: "scenario-scoped-steps",
+    label: "Scoped steps + warning",
+    raw: scenarioScopedStepsFixture,
+  },
+  {
+    id: "scenario-tool-approval",
+    label: "Tool lifecycle + approval",
+    raw: scenarioToolApprovalFixture,
+  },
+  {
+    id: "scenario-message-stability",
+    label: "Message stability + caret",
+    raw: scenarioMessageStabilityFixture,
+  },
+  {
+    id: "scenario-artifact-action",
+    label: "Artifact action correlation",
+    raw: scenarioArtifactActionFixture,
+  },
+  {
+    id: "scenario-awaiting-resume",
+    label: "Awaiting input + resume",
+    raw: scenarioAwaitingResumeFixture,
+  },
+] as const;
+
+const referenceFixtureSources = [
   {
     id: "research-workflow",
     label: "Research workflow",
@@ -63,7 +107,29 @@ const fixtureSources = [
   },
 ] as const;
 
+const fixtureGroups = [
+  { label: "Scenario micro fixtures", sources: scenarioFixtureSources },
+  { label: "Reference fixtures", sources: referenceFixtureSources },
+] as const;
+
+const fixtureSources = [...scenarioFixtureSources, ...referenceFixtureSources] as const;
+
 type FixtureId = typeof fixtureSources[number]["id"] | "pasted" | "live";
+
+const defaultSingleEventText = JSON.stringify(
+  {
+    protocol: "agent-ux",
+    version: "0.1",
+    id: "evt_manual_heartbeat",
+    runId: "scenario_reasoning_kinds",
+    seq: 99,
+    type: "heartbeat",
+    ts: 1760000499000,
+    payload: { serverTime: 1760000499000 },
+  },
+  null,
+  2,
+);
 
 const visibilityOptions: Array<InspectorEventFilter["visibility"]> = [
   "all",
@@ -79,11 +145,12 @@ export function AgentRunInspectorApp() {
   const abortControllerRef = useRef<AbortController | undefined>(undefined);
   const clientSeqRef = useRef(0);
   const [events, setEvents] = useState<AgentUXEvent[]>(() =>
-    parseInspectorEventStream(researchWorkflowFixture)
+    parseInspectorEventStream(scenarioReasoningKindsFixture)
   );
-  const [eventStreamText, setEventStreamText] = useState(researchWorkflowFixture);
-  const [selectedFixture, setSelectedFixture] = useState<FixtureId>("research-workflow");
-  const [selectedRunId, setSelectedRunId] = useState<string | undefined>("run_research_console");
+  const [eventStreamText, setEventStreamText] = useState(scenarioReasoningKindsFixture);
+  const [singleEventText, setSingleEventText] = useState(defaultSingleEventText);
+  const [selectedFixture, setSelectedFixture] = useState<FixtureId>("scenario-reasoning-kinds");
+  const [selectedRunId, setSelectedRunId] = useState<string | undefined>("scenario_reasoning_kinds");
   const [typeFilter, setTypeFilter] = useState<AgentUXEventType | "all">("all");
   const [visibilityFilter, setVisibilityFilter] = useState<InspectorEventFilter["visibility"]>("all");
   const [liveUrl, setLiveUrl] = useState("");
@@ -170,6 +237,24 @@ export function AgentRunInspectorApp() {
       setTransportError(undefined);
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Could not parse event stream.");
+    }
+  }
+
+  function injectSingleEvent(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    try {
+      const nextEvent = parseAgentUXEvent(singleEventText);
+      setEvents((previous) => [...previous, nextEvent]);
+      setEventStreamText((previous) => {
+        const prefix = previous.trimEnd();
+        return `${prefix}${prefix.length > 0 ? "\n" : ""}${JSON.stringify(nextEvent)}\n`;
+      });
+      setSelectedFixture("pasted");
+      setSelectedRunId((previous) => previous ?? nextEvent.runId);
+      setLocalError(undefined);
+      setTransportError(undefined);
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : "Could not parse single Agent UX event.");
     }
   }
 
@@ -277,6 +362,33 @@ export function AgentRunInspectorApp() {
     setLocalError(undefined);
   }
 
+  function submitArtifactAction(request: AgentUXArtifactActionRequest): void {
+    if (!request.correlationId) {
+      setLocalError("Cannot submit artifact action without the action correlationId.");
+      return;
+    }
+
+    const clientSeq = clientSeqRef.current + 1;
+    clientSeqRef.current = clientSeq;
+    const clientEvent = agentUXClientEventBuilders.artifactActionSubmitted(
+      {
+        id: `client_evt_${clientSeq}`,
+        clientId: "agent-run-inspector",
+        clientSeq,
+        ts: Date.now(),
+        target: { kind: "artifact", id: request.artifactId },
+        correlationId: request.correlationId,
+      },
+      {
+        actionId: request.actionId,
+        value: request.value,
+        metadata: { correlationId: request.correlationId },
+      },
+    );
+    setClientEvents((previous) => [clientEvent, ...previous].slice(0, 8));
+    setLocalError(undefined);
+  }
+
   return (
     <main className="inspector-shell">
       <section className="workspace">
@@ -298,8 +410,12 @@ export function AgentRunInspectorApp() {
               value={selectedFixture}
               onChange={(event) => loadFixture(event.currentTarget.value as FixtureId)}
             >
-              {fixtureSources.map((fixture) => (
-                <option key={fixture.id} value={fixture.id}>{fixture.label}</option>
+              {fixtureGroups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.sources.map((fixture) => (
+                    <option key={fixture.id} value={fixture.id}>{fixture.label}</option>
+                  ))}
+                </optgroup>
               ))}
               <option value="pasted">Pasted stream</option>
               <option value="live">Live SSE</option>
@@ -364,6 +480,7 @@ export function AgentRunInspectorApp() {
           viewModel={viewModel}
           scopedTimeline={scopedTimeline}
           onToolApproval={submitToolApproval}
+          onArtifactAction={submitArtifactAction}
         />
 
         <section className="main-grid">
@@ -478,6 +595,18 @@ export function AgentRunInspectorApp() {
             <span>{connectionLabel(connection)}</span>
           </div>
         </form>
+
+        <details className="source-panel compact event-inject-panel">
+          <summary>Single-event inject</summary>
+          <form onSubmit={injectSingleEvent}>
+            <textarea
+              value={singleEventText}
+              spellCheck={false}
+              onChange={(event) => setSingleEventText(event.currentTarget.value)}
+            />
+            <button type="submit">Inject</button>
+          </form>
+        </details>
 
         <section className="source-panel compact">
           <h2>Inspector findings</h2>

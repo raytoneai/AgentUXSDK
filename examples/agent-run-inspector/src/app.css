@@ -401,9 +401,40 @@ button:disabled {
   color: var(--danger);
 }
 
+.reasoning-card[data-kind="summary"] {
+  border-left: 4px solid var(--ok);
+  background: linear-gradient(90deg, var(--ok-soft), #fff 22%);
+}
+
+.reasoning-card[data-kind="summary"] summary code {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.reasoning-card[data-kind="status"] {
+  border-left: 4px solid var(--ink-200);
+  background: linear-gradient(90deg, var(--surface-muted), #fff 22%);
+}
+
 .reasoning-card[data-kind="encrypted"] summary code {
   background: var(--surface-muted);
   color: var(--tx-dis);
+}
+
+.reasoning-card[data-kind="raw"],
+.reasoning-card[data-kind="debug_raw"] {
+  border-left: 4px solid var(--danger);
+  background: linear-gradient(90deg, var(--danger-soft), #fff 22%);
+}
+
+.reasoning-card[data-kind="encrypted"] {
+  border-left: 4px dashed var(--ink-200);
+  background: linear-gradient(90deg, var(--surface-muted), #fff 22%);
+}
+
+.reasoning-card[data-kind="thinking"] {
+  border-left: 4px solid var(--accent);
+  background: linear-gradient(90deg, var(--accent-soft), #fff 22%);
 }
 
 .reasoning-card[data-kind="thinking"] summary code {
@@ -483,6 +514,45 @@ button:disabled {
   font-size: 13px;
   line-height: 1.55;
   white-space: pre-wrap;
+}
+
+.artifact-action-card {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  border: 1px solid var(--ink-100);
+  border-radius: 8px;
+  background: var(--canvas);
+  padding: 10px;
+}
+
+.artifact-action-card header {
+  margin-bottom: 0;
+}
+
+.artifact-form-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.artifact-form-fields label {
+  color: var(--tx-mut);
+}
+
+.artifact-form-fields input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+}
+
+.artifact-action-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.artifact-action-row .primary-action {
+  background: var(--navy-900);
+  color: #fff;
 }
 
 .step-group-body {
@@ -897,6 +967,30 @@ button:disabled {
   font-weight: 780;
   letter-spacing: 0;
   text-transform: uppercase;
+}
+
+.event-inject-panel summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 780;
+  letter-spacing: 0;
+  list-style: none;
+  text-transform: uppercase;
+}
+
+.event-inject-panel summary::-webkit-details-marker {
+  display: none;
+}
+
+.event-inject-panel form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.event-inject-panel textarea {
+  min-height: 170px;
 }
 
 .timeline-list {

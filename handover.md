@@ -22,8 +22,8 @@ Execution priority after M27:
 5. Done: implement the pause + assessment protocol plan below. This landed before M28 release hardening because it changes run-status semantics (paused/resumable runs) and adds an assessment payload shape that downstream events depend on.
 6. Done: build `examples/agent-run-inspector` as SDK dogfood before M28. The inspector consumes the canonical runtime/render-core surface directly and stresses fixtures/live streams before AG-UI bridge design pulls the SDK toward another protocol's shape.
 7. Done: build `examples/ag-ui-bridge` as an example-local compatibility spike after the inspector validated AgentUX's own canonical surface.
-8. Next: upgrade `examples/agent-run-inspector` into an offline research-workflow playground. Keep the research dogfood inside the inspector until the visual decisions stabilize; do not start a separate `examples/research-workflow-console` app yet.
-9. Then implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
+8. Done: upgrade `examples/agent-run-inspector` into an offline frontend playground with scenario-first fixtures, grouped selection, single-event injection, artifact actions, and browser-smoked rendered coverage.
+9. Next: implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
 10. Then implement a second request-owning adapter, preferably OpenAI first, to prove `ReasoningRequestPolicy` outside the OpenRouter example before extracting any reusable reference server/harness.
 11. Add a live smoke matrix for real provider paths.
 12. Add production observability hooks for structured errors, metrics, and tracing.
@@ -179,7 +179,7 @@ Completed:
 - `@agent-ux/render-core` now distinguishes `status`, `summary`, `thinking`, and `debug` display modes. Provider raw/debug reasoning is hidden unless debug display and `showProviderRaw` are both explicitly enabled; records created only by `reasoning.private` are omitted entirely so ordinary view models do not leak the private `reasoningId`.
 - `@agent-ux/render-core` now surfaces `awaiting_input`, run assessment, awaiting-input metadata, step timeline items, and `groupTimelineByScope()`.
 - `@agent-ux/react`, `@agent-ux/vue`, and `@agent-ux/svelte` now expose `{ historical, active }` message split helpers that keep historical message references stable while the active streaming message updates.
-- `examples/agent-run-inspector` now dogfoods fixture/pasted/live stream replay, canonical event tables, runtime summaries, render-core timelines, scoped step trees, awaiting-input/assessment/heartbeat panels, state patch previews, reasoning privacy audit, and React message splitting.
+- `examples/agent-run-inspector` now dogfoods fixture/pasted/live stream replay, scenario-first offline playground fixtures, grouped fixture selection, single-event injection, canonical event tables, runtime summaries, render-core timelines, scoped step trees, awaiting-input/assessment/heartbeat panels, state patch previews, reasoning privacy audit, React message splitting, tool approval guardrails, artifact action client events, and browser-smoked rendered scenario coverage.
 - `examples/ag-ui-bridge` now proves an example-local AG-UI compatibility spike. It maps AG-UI text/tool/state/reasoning/encrypted/custom/activity surfaces into canonical AgentUX events, maps enough AgentUX events back to AG-UI-compatible events, maps `ACTIVITY_*` to `artifact.*` UI artifacts without protocol expansion, and keeps encrypted reasoning in `reasoning.private`.
 - `@agent-ux/adapters-core` now separates request policy from capture policy and exposes `shouldCaptureProviderRawReasoning`.
 - `@agent-ux/adapters-openai` now handles OpenAI-compatible Chat Completions chunks without a top-level event type and maps local LM Studio/vLLM-style `delta.reasoning_content` only behind explicit debug capture.
@@ -205,7 +205,6 @@ Not completed:
 - Actual npm package publishing.
 - Public repository URL confirmation. The intended repo is now `https://github.com/flamingtonForAI/agent-ux-sdk`, currently private and empty; make it publicly accessible or replace it with the final public source URL before publishing public npm packages.
 - Release process hardening: provenance/signing, CI release automation, per-package changelog strategy, and pre-1.0 semver/deprecation policy.
-- Inspector offline playground: scenario library, grouped fixture selector, single-event inject controls, and browser-smoked visual coverage for reasoning, scoped steps, tool approval, artifacts, awaiting input, and heartbeat context.
 - Ecosystem compatibility policy is documented for `0.1.x`: packages are ESM-only and internal dependencies are lockstep-pinned to exact versions such as `0.1.0`. Changing to caret ranges, independent versioning, or dual ESM/CJS is a later compatibility decision.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
@@ -216,33 +215,19 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Upgrade examples/agent-run-inspector into an offline frontend playground before M28.
+Implement M28 release hardening before actual npm publish.
 
 Scope:
-- Add scenario-first micro fixtures under fixtures/events/scenarios/*.events.jsonl.
-- Add grouped fixture selection in examples/agent-run-inspector.
-- Add a collapsed single-event inject panel with event type, runId, JSON payload, and append-only Inject.
-- Cover the initial 18 scenarios across reasoning, scoped steps, tool lifecycle/approval, message segment stability, artifacts, awaiting_input/resume, and heartbeat context.
-- Use reasoning.delta { kind: "debug_raw", providerRaw: true } for debug/raw scenarios.
-- Use reasoning.private for encrypted/opaque continuation scenarios.
-- Do not create new scenarios that use reasoning.summary.kind = "raw" or "encrypted".
-- Verify AgentUXArtifactTimelineItem carries artifact action correlationId; if missing, add the additive render-core plumbing before writing artifact-form-action.
+- Add npm provenance/signing policy and the CI/manual release path needed to execute it.
+- Add publish automation that still keeps real publishing behind explicit human approval.
+- Decide and document the per-package changelog strategy.
+- Decide and document pre-1.0 semver/deprecation policy.
+- Keep the eleven public package set unchanged unless release hardening reveals a concrete blocker.
 
 Acceptance:
-- Each ReasoningDisclosure kind has a distinct visual treatment, not just a fallback code label.
-- Ordinary streaming text segments show a trailing caret; unstable code segments keep the streaming treatment and hide stable-only actions.
-- reasoning-encrypted-only is omitted from ordinary view models, not rendered as an empty disclosure.
-- tool-approval-missing-corr disables approval buttons and shows a warning.
-- awaiting-then-resumed flips viewModel.status from awaiting_input back to running when the next non-heartbeat event arrives.
-- step-assessment-optional-warn leaves the run status unchanged; optional failed checks render as warnings.
-- Open the inspector at http://127.0.0.1:5182/ and cycle through every scenario with visual confirmation.
-
-Do not:
-- Add a new backend.
-- Add fake LLM generation.
-- Add a full event editor, timeline scrubber, or rewind controls.
-- Touch openrouter-react for these fake controls.
-- Modify agent-thinking-chain-v1.
+- `npm run check`, `npm run pack:dry-run`, and `npm run publish:dry-run` still pass.
+- Release docs describe who can publish, what must be verified first, and how to recover or deprecate a bad pre-1.0 release.
+- CI preflight and release metadata tests guard the chosen policy without publishing from ordinary PRs.
 ```
 
 ## Completed Milestones
