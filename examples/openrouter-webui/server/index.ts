@@ -10,6 +10,7 @@ import {
   type AgentUXNormalizedAdapterChunk,
   type ReasoningRequestPolicy,
 } from "@agent-ux/adapters-core";
+import { toOpenAINormalizedAdapterChunks } from "@agent-ux/adapters-openai";
 import {
   agentUXEventBuilders,
   validateAgentUXUIArtifact,
@@ -33,10 +34,18 @@ import {
   toOpenRouterNormalizedAdapterChunks,
 } from "./agentux-stream";
 import {
+  DEFAULT_LM_STUDIO_BASE_URL,
+  DEFAULT_LM_STUDIO_MODEL,
+  streamLMStudioOpenAICompatibleChatCompletions,
+} from "./lmstudio";
+import {
   DEMO_OPENROUTER_TOOL_CHOICE,
   DEMO_OPENROUTER_TOOL_NAME,
   DEMO_OPENROUTER_TOOLS,
   DEFAULT_OPENROUTER_MODEL,
+  FALLBACK_OPENROUTER_MODELS,
+  fetchOpenRouterModels,
+  getOpenRouterApiKeyValidationError,
   streamOpenRouterChatCompletions,
   type OpenRouterChatMessage,
 } from "./openrouter";
@@ -49,7 +58,9 @@ const clientEventDedupeWindowMs = 60_000;
 
 export type RunRequestBody = {
   prompt?: unknown;
+  provider?: unknown;
   model?: unknown;
+  lmStudioBaseUrl?: unknown;
   runId?: unknown;
   afterSeq?: unknown;
   demoTool?: unknown;
@@ -67,6 +78,8 @@ export type OpenRouterExampleEnv = {
   reasoning?: ReasoningRequestPolicy;
   excludeReasoning?: boolean;
 };
+
+type RunProvider = "openrouter" | "lmstudio";
 
 type RunSubscriber = {
   writer: AgentUXSSEWriter;
@@ -189,6 +202,33 @@ export async function handleApiRequest(
     return true;
   }
 
+  if (url.pathname === "/api/provider-status") {
+    if (req.method !== "GET") {
+      res.writeHead(405, { Allow: "GET" });
+      res.end("Method Not Allowed");
+      return true;
+    }
+
+    const env = loadOpenRouterEnv();
+    sendJSON(res, 200, {
+      provider: "openrouter",
+      configured: getOpenRouterApiKeyValidationError(env.apiKey) === undefined,
+      source: "server-env",
+    });
+    return true;
+  }
+
+  if (url.pathname === "/api/models") {
+    if (req.method !== "GET") {
+      res.writeHead(405, { Allow: "GET" });
+      res.end("Method Not Allowed");
+      return true;
+    }
+
+    await handleModelsRequest(res);
+    return true;
+  }
+
   if (url.pathname !== "/api/runs") {
     return false;
   }
@@ -203,7 +243,9 @@ export async function handleApiRequest(
   const afterSeq = resolveAfterSeq(req.headers, url, body);
   const requestedRunId = stringValue(url.searchParams.get("runId")) ?? stringValue(body.runId);
   const prompt = stringValue(body.prompt);
+  const provider = providerValue(body.provider);
   const model = stringValue(body.model) ?? loadOpenRouterEnv().model;
+  const lmStudioBaseUrl = stringValue(body.lmStudioBaseUrl) ?? DEFAULT_LM_STUDIO_BASE_URL;
   const demoTool = booleanValue(body.demoTool);
   const demoArtifact = booleanValue(body.demoArtifact);
   const demoCapability = booleanValue(body.demoCapability);
@@ -244,18 +286,55 @@ export async function handleApiRequest(
     return true;
   }
 
-  startOpenRouterRun(session, {
-    apiKey: env.apiKey,
-    model,
-    referer: env.referer,
-    appTitle: env.appTitle,
-    messages: [{ role: "user", content: prompt }],
-    demoTool,
-    reasoning,
-    excludeReasoning,
-  });
+  if (provider === "lmstudio") {
+    startLMStudioRun(session, {
+      baseUrl: lmStudioBaseUrl,
+      model: model || DEFAULT_LM_STUDIO_MODEL,
+      messages: [{ role: "user", content: prompt }],
+    });
+  } else {
+    startOpenRouterRun(session, {
+      apiKey: env.apiKey,
+      model,
+      referer: env.referer,
+      appTitle: env.appTitle,
+      messages: [{ role: "user", content: prompt }],
+      demoTool,
+      reasoning,
+      excludeReasoning,
+    });
+  }
 
   return true;
+}
+
+async function handleModelsRequest(res: ServerResponse): Promise<void> {
+  const env = loadOpenRouterEnv();
+  const keyError = getOpenRouterApiKeyValidationError(env.apiKey);
+  if (keyError) {
+    sendJSON(res, 200, {
+      provider: "openrouter",
+      source: "fallback",
+      warning: keyError,
+      models: FALLBACK_OPENROUTER_MODELS,
+    });
+    return;
+  }
+
+  try {
+    sendJSON(res, 200, {
+      provider: "openrouter",
+      source: "remote",
+      models: await fetchOpenRouterModels({ apiKey: env.apiKey }),
+    });
+  } catch (error) {
+    sendJSON(res, 200, {
+      provider: "openrouter",
+      source: "fallback",
+      warning: error instanceof Error ? error.message : "Failed to fetch OpenRouter models.",
+      models: FALLBACK_OPENROUTER_MODELS,
+    });
+  }
 }
 
 export function resolveAfterSeq(
@@ -452,6 +531,99 @@ function startOpenRouterRun(
       closeSession(session);
     }
   })();
+}
+
+function startLMStudioRun(
+  session: RunSession,
+  options: {
+    baseUrl: string;
+    model: string;
+    messages: OpenRouterChatMessage[];
+  },
+): void {
+  if (session.started) {
+    return;
+  }
+  session.started = true;
+
+  void (async () => {
+    const abortController = new AbortController();
+    session.abortController = abortController;
+    const context: AgentUXAdapterContext = {
+      runId: session.runId,
+      now: Date.now,
+    };
+
+    try {
+      const chunks = appendLMStudioRunFinishedChunk(
+        toOpenAINormalizedAdapterChunks(
+          streamLMStudioOpenAICompatibleChatCompletions({
+            baseUrl: options.baseUrl,
+            model: options.model,
+            messages: options.messages,
+            signal: abortController.signal,
+          }),
+          {
+            request: "thinking",
+            includeProviderRaw: true,
+            persist: "none",
+          },
+        ),
+        options,
+      );
+      const events = normalizeAgentUXAdapterChunks(chunks, context);
+
+      for await (const event of events) {
+        publishEvent(session, event);
+      }
+    } catch (error) {
+      if (!session.terminal) {
+        publishEvent(session, agentUXEventBuilders.runError(nextEventMeta(session), {
+          code: "LM_STUDIO_REQUEST_ERROR",
+          category: "network",
+          retryable: true,
+          userMessage: "The LM Studio request failed.",
+          developerMessage: error instanceof Error ? error.message : String(error),
+          raw: error instanceof Error ? { name: error.name, message: error.message } : error,
+        }));
+      }
+    } finally {
+      session.abortController = undefined;
+      closeSession(session);
+    }
+  })();
+}
+
+async function* appendLMStudioRunFinishedChunk(
+  chunks: AsyncIterable<AgentUXNormalizedAdapterChunk>,
+  options: {
+    baseUrl: string;
+    model: string;
+  },
+): AsyncIterable<AgentUXNormalizedAdapterChunk> {
+  let terminal = false;
+  for await (const chunk of chunks) {
+    if (chunk.type === "run.finished" || chunk.type === "run.error") {
+      terminal = true;
+    }
+    yield chunk;
+  }
+
+  if (!terminal) {
+    yield {
+      type: "run.finished",
+      payload: {
+        metadata: {
+          provider: {
+            name: "lmstudio",
+            model: options.model,
+            baseUrl: options.baseUrl,
+            compatibility: "openai",
+          },
+        },
+      },
+    };
+  }
 }
 
 function startDemoArtifactRun(session: RunSession): void {
@@ -1165,6 +1337,10 @@ function numericSeq(value: unknown): number {
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function providerValue(value: unknown): RunProvider {
+  return value === "lmstudio" ? "lmstudio" : "openrouter";
 }
 
 function booleanValue(value: unknown): boolean {

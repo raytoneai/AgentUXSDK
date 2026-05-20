@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent UX Workbench</title>
+  </head>
+  <body class="workbench-body">
+    <main class="workbench-shell">
+      <section class="chat-workbench" aria-labelledby="workbench-title">
+        <header class="workbench-header">
+          <div>
+            <h1 id="workbench-title">Agent UX Workbench</h1>
+            <p>Chat surface + canonical event observability</p>
+          </div>
+          <div id="connection-status" class="status-pill">Idle</div>
+        </header>
+
+        <section class="provider-strip" aria-label="Provider settings">
+          <label>
+            <span>Provider</span>
+            <select id="provider-select">
+              <option value="openrouter">OpenRouter</option>
+              <option value="lmstudio">LM Studio</option>
+            </select>
+          </label>
+          <label>
+            <span>Model</span>
+            <select id="model-select" data-default-model="deepseek/deepseek-v4-flash">
+              <option value="deepseek/deepseek-v4-flash">DeepSeek V4 Flash</option>
+            </select>
+          </label>
+          <label>
+            <span>LM Studio base URL</span>
+            <input id="lmstudio-base-url" value="http://127.0.0.1:1234/v1" autocomplete="off" />
+          </label>
+        </section>
+
+        <section class="stream-rail" aria-label="Stream stages">
+          <div class="stream-chip" data-stage="provider">Provider</div>
+          <div class="stream-chip" data-stage="adapter">Adapter</div>
+          <div class="stream-chip" data-stage="event">Canonical event</div>
+          <div class="stream-chip" data-stage="runtime">Runtime</div>
+          <div class="stream-chip" data-stage="render">Render</div>
+        </section>
+
+        <section id="error-area" class="error-area" hidden></section>
+
+        <section id="chat-transcript" class="chat-transcript" aria-live="polite">
+          <div class="chat-empty">Ask a question to watch provider chunks become Agent UX events.</div>
+        </section>
+
+        <form id="run-form" class="workbench-composer">
+          <textarea id="prompt-input" rows="2" autocomplete="off">Explain how Agent UX splits provider streams into stable UI state.</textarea>
+          <div class="composer-actions">
+            <label class="toggle-row">
+              <input id="demo-tool-input" type="checkbox" />
+              <span>Tool</span>
+            </label>
+            <label class="toggle-row">
+              <input id="demo-artifact-input" type="checkbox" />
+              <span>Artifact</span>
+            </label>
+            <label class="toggle-row">
+              <input id="demo-capability-input" type="checkbox" />
+              <span>Capability</span>
+            </label>
+            <button id="run-button" type="submit">Run</button>
+            <button id="stop-button" type="button" disabled>Stop</button>
+            <button id="resume-button" type="button" disabled>Resume</button>
+          </div>
+        </form>
+      </section>
+
+      <aside class="observer-panel" aria-label="Agent UX observability">
+        <section class="observer-summary">
+          <div>
+            <span>Run</span>
+            <strong id="run-status">idle</strong>
+          </div>
+          <div>
+            <span>Last seq</span>
+            <strong id="last-seq">-</strong>
+          </div>
+          <div>
+            <span>Run id</span>
+            <strong id="run-id">-</strong>
+          </div>
+        </section>
+
+        <section id="diagnostic-summary" class="diagnostic-summary">Waiting for a run.</section>
+
+        <section id="endpoint-reference" class="endpoint-reference" aria-label="Provider endpoints">
+          <h2>Endpoint reference</h2>
+          <div id="endpoint-list"></div>
+        </section>
+
+        <section id="pipeline-view" class="pipeline-view">
+          <h2>Pipeline</h2>
+          <ol>
+            <li>Provider raw chunk</li>
+            <li>Adapter normalized chunk</li>
+            <li>Canonical AgentUXEvent</li>
+            <li>Runtime state</li>
+            <li>Render view model</li>
+            <li>UI node</li>
+          </ol>
+        </section>
+
+        <nav class="debug-tabs" aria-label="Debug views">
+          <button type="button" data-debug-tab="events" aria-pressed="true">Events</button>
+          <button type="button" data-debug-tab="state" aria-pressed="false">State</button>
+          <button type="button" data-debug-tab="viewmodel" aria-pressed="false">ViewModel</button>
+          <button type="button" data-debug-tab="transport" aria-pressed="false">Transport</button>
+        </nav>
+
+        <section id="events-panel" class="debug-pane" data-panel="events">
+          <div id="event-stream" class="event-stream"></div>
+        </section>
+        <section id="state-panel" class="debug-pane" data-panel="state" hidden>
+          <pre id="state-log"></pre>
+        </section>
+        <section id="viewmodel-panel" class="debug-pane" data-panel="viewmodel" hidden>
+          <pre id="viewmodel-log"></pre>
+        </section>
+        <section id="transport-panel" class="debug-pane" data-panel="transport" hidden>
+          <pre id="transport-log"></pre>
+        </section>
+      </aside>
+    </main>
+
+    <script type="module" src="/src/uiux-test.ts"></script>
+  </body>
+</html>

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@agent-ux/adapters-core": "file:../../packages/adapters-core",
+    "@agent-ux/adapters-openai": "file:../../packages/adapters-openai",
     "@agent-ux/protocol": "file:../../packages/protocol",
     "@agent-ux/render-core": "file:../../packages/render-core",
     "@agent-ux/runtime": "file:../../packages/runtime",

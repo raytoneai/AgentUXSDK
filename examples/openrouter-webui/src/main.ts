@@ -21,7 +21,9 @@ import "./app.css";
 
 const form = byId<HTMLFormElement>("run-form");
 const promptInput = byId<HTMLTextAreaElement>("prompt-input");
-const modelInput = byId<HTMLInputElement>("model-input");
+const modelSelect = byId<HTMLSelectElement>("model-select");
+const providerKeyStatus = byId<HTMLElement>("provider-key-status");
+const modelSourceStatus = byId<HTMLElement>("model-source-status");
 const reasoningModeInput = byId<HTMLSelectElement>("reasoning-mode-input");
 const reasoningBudgetInput = byId<HTMLInputElement>("reasoning-budget-input");
 const excludeReasoningInput = byId<HTMLInputElement>("exclude-reasoning-input");
@@ -61,6 +63,7 @@ const pendingClientActions = new Set<string>();
 runtime.subscribe(render);
 reasoningModeInput.addEventListener("change", updateReasoningBudgetState);
 updateReasoningBudgetState();
+void loadProviderSettings();
 render();
 
 form.addEventListener("submit", (event) => {
@@ -140,7 +143,7 @@ async function startRun(options: { resume: boolean }): Promise<void> {
         ? { runId: currentRunId }
         : {
           prompt: promptInput.value,
-          model: modelInput.value,
+          model: modelSelect.value,
           reasoning: reasoningRequestPolicy(),
           excludeReasoning: excludeReasoningInput.checked,
           demoTool: demoToolInput.checked,
@@ -185,6 +188,129 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     client.close();
     render();
   }
+}
+
+type ProviderStatusResponse = {
+  provider: "openrouter";
+  configured: boolean;
+  source: "server-env";
+};
+
+type ModelsResponse = {
+  provider: "openrouter";
+  source: "remote" | "fallback";
+  warning?: string;
+  models: ModelOption[];
+};
+
+type ModelOption = {
+  id: string;
+  name: string;
+  family: string;
+  contextLength: number;
+  maxOutputTokens: number;
+  capabilities?: string[];
+};
+
+async function loadProviderSettings(): Promise<void> {
+  await Promise.all([
+    loadProviderStatus(),
+    loadModels(),
+  ]);
+}
+
+async function loadProviderStatus(): Promise<void> {
+  try {
+    const status = await fetchJSON<ProviderStatusResponse>("/api/provider-status");
+    providerKeyStatus.dataset.state = status.configured ? "ok" : "warning";
+    providerKeyStatus.textContent = status.configured
+      ? "using OPENROUTER_API_KEY from server env"
+      : "missing OPENROUTER_API_KEY in server env";
+  } catch (error) {
+    providerKeyStatus.dataset.state = "warning";
+    providerKeyStatus.textContent = error instanceof Error
+      ? `provider status unavailable: ${error.message}`
+      : "provider status unavailable";
+  }
+}
+
+async function loadModels(): Promise<void> {
+  const previousValue = modelSelect.value || modelSelect.dataset.defaultModel || "";
+
+  try {
+    const response = await fetchJSON<ModelsResponse>("/api/models");
+    renderModelOptions(response.models, previousValue);
+    modelSourceStatus.dataset.state = response.source === "remote" ? "ok" : "warning";
+    modelSourceStatus.textContent = response.source === "remote"
+      ? "models synced from OpenRouter"
+      : `using fallback models${response.warning ? `: ${response.warning}` : ""}`;
+  } catch (error) {
+    modelSourceStatus.dataset.state = "warning";
+    modelSourceStatus.textContent = error instanceof Error
+      ? `model list unavailable: ${error.message}`
+      : "model list unavailable";
+  }
+}
+
+async function fetchJSON<T>(url: string): Promise<T> {
+  const response = await fetch(url, {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return response.json() as Promise<T>;
+}
+
+function renderModelOptions(models: ModelOption[], preferredModel: string): void {
+  if (models.length === 0) {
+    return;
+  }
+
+  const grouped = new Map<string, ModelOption[]>();
+  for (const model of models) {
+    const familyModels = grouped.get(model.family) ?? [];
+    familyModels.push(model);
+    grouped.set(model.family, familyModels);
+  }
+
+  const nextChildren: HTMLElement[] = [];
+  for (const [family, familyModels] of grouped) {
+    const group = document.createElement("optgroup");
+    group.label = family;
+    for (const model of familyModels) {
+      const option = document.createElement("option");
+      option.value = model.id;
+      option.textContent = modelLabel(model);
+      option.title = modelTitle(model);
+      group.append(option);
+    }
+    nextChildren.push(group);
+  }
+
+  modelSelect.replaceChildren(...nextChildren);
+  const values = new Set(models.map((model) => model.id));
+  modelSelect.value = values.has(preferredModel) ? preferredModel : models[0]?.id ?? "";
+}
+
+function modelLabel(model: ModelOption): string {
+  return `${model.name} (${model.id})`;
+}
+
+function modelTitle(model: ModelOption): string {
+  const context = formatTokenLimit(model.contextLength);
+  const output = model.maxOutputTokens > 0 ? formatTokenLimit(model.maxOutputTokens) : "unknown";
+  return `context ${context}; output ${output}`;
+}
+
+function formatTokenLimit(value: number): string {
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1)}M`;
+  }
+  if (value >= 1_000) {
+    return `${Math.round(value / 1_000)}K`;
+  }
+  return String(value);
 }
 
 function updateReasoningBudgetState(): void {

@@ -8,6 +8,8 @@ const root = dirname(fileURLToPath(import.meta.url));
 export function isOpenRouterApiPath(url: string | undefined): boolean {
   const pathname = new URL(url ?? "/", "http://agent-ux.local").pathname;
   return pathname === "/api/runs" ||
+    pathname === "/api/models" ||
+    pathname === "/api/provider-status" ||
     pathname === "/api/client-events" ||
     pathname === "/agent-ux/client-events";
 }
@@ -54,5 +56,11 @@ export default defineConfig({
   build: {
     outDir: resolve(root, "dist"),
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: resolve(root, "index.html"),
+        uiuxTest: resolve(root, "uiux-test.html"),
+      },
+    },
   },
 });

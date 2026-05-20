@@ -145,9 +145,241 @@ describe("openrouter-webui example", () => {
   it("routes run and client event API paths through the Vite middleware", () => {
     expect(isOpenRouterApiPath("/api/runs")).toBe(true);
     expect(isOpenRouterApiPath("/api/runs?afterSeq=3")).toBe(true);
+    expect(isOpenRouterApiPath("/api/models")).toBe(true);
+    expect(isOpenRouterApiPath("/api/provider-status")).toBe(true);
     expect(isOpenRouterApiPath("/api/client-events")).toBe(true);
     expect(isOpenRouterApiPath("/agent-ux/client-events")).toBe(true);
     expect(isOpenRouterApiPath("/src/main.ts")).toBe(false);
+  });
+
+  it("keeps the original page and adds an independent UI/UX test workbench entry", () => {
+    const indexHtml = readFileSync(resolve(exampleRoot, "index.html"), "utf8");
+    const workbenchHtmlPath = resolve(exampleRoot, "uiux-test.html");
+
+    expect(indexHtml).toContain('/src/main.ts"');
+    expect(indexHtml).not.toContain('/src/uiux-test.ts"');
+    expect(existsSync(workbenchHtmlPath)).toBe(true);
+
+    const workbenchHtml = readFileSync(workbenchHtmlPath, "utf8");
+    expect(workbenchHtml).toContain("Agent UX Workbench");
+    expect(workbenchHtml).toContain('id="chat-transcript"');
+    expect(workbenchHtml).toContain('id="event-stream"');
+    expect(workbenchHtml).toContain('id="diagnostic-summary"');
+    expect(workbenchHtml).toContain('/src/uiux-test.ts"');
+  });
+
+  it("reports OpenRouter provider status from server env without exposing the key", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    process.env.OPENROUTER_API_KEY = "sk-or-test-secret";
+    const response = new FakeResponse();
+
+    try {
+      await handleApiRequest(
+        new FakeRequest(undefined, "/api/provider-status", "GET") as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+
+      const body = jsonFromResponse<{
+        provider: string;
+        configured: boolean;
+        source: string;
+      }>(response);
+
+      expect(response.statusCode).toBe(200);
+      expect(body).toEqual({
+        provider: "openrouter",
+        configured: true,
+        source: "server-env",
+      });
+      expect(JSON.stringify(body)).not.toContain("sk-or-test-secret");
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+    }
+  });
+
+  it("returns fallback OpenRouter models when the server key is missing", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.OPENROUTER_API_KEY = "";
+    globalThis.fetch = (async () => {
+      throw new Error("Missing-key model fallback must not call OpenRouter.");
+    }) as typeof fetch;
+    const response = new FakeResponse();
+
+    try {
+      await handleApiRequest(
+        new FakeRequest(undefined, "/api/models", "GET") as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+
+      const body = jsonFromResponse<{
+        provider: string;
+        source: string;
+        warning?: string;
+        models: Array<{ id: string; name: string; family: string }>;
+      }>(response);
+
+      expect(response.statusCode).toBe(200);
+      expect(body.provider).toBe("openrouter");
+      expect(body.source).toBe("fallback");
+      expect(body.warning).toContain("OPENROUTER_API_KEY");
+      expect(body.models.map((model) => model.id)).toContain(DEFAULT_OPENROUTER_MODEL);
+      expect(body.models.map((model) => model.id)).toContain("anthropic/claude-sonnet-4");
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("fetches OpenRouter models through the server and returns only public metadata", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; authorization?: string }> = [];
+    process.env.OPENROUTER_API_KEY = "sk-or-server-secret";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+      calls.push({
+        url,
+        authorization: init?.headers instanceof Headers
+          ? init.headers.get("Authorization") ?? undefined
+          : (init?.headers as Record<string, string> | undefined)?.Authorization,
+      });
+
+      return Response.json({
+        data: [
+          {
+            id: "openai/gpt-4o",
+            name: "GPT-4o",
+            context_length: 128000,
+            top_provider: { max_completion_tokens: 16384 },
+            supported_parameters: ["tools", "reasoning"],
+          },
+        ],
+      });
+    }) as typeof fetch;
+    const response = new FakeResponse();
+
+    try {
+      await handleApiRequest(
+        new FakeRequest(undefined, "/api/models", "GET") as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+
+      const body = jsonFromResponse<{
+        provider: string;
+        source: string;
+        models: Array<{
+          id: string;
+          name: string;
+          family: string;
+          contextLength: number;
+          maxOutputTokens: number;
+          capabilities?: string[];
+        }>;
+      }>(response);
+
+      expect(response.statusCode).toBe(200);
+      expect(calls).toEqual([{
+        url: "https://openrouter.ai/api/v1/models",
+        authorization: "Bearer sk-or-server-secret",
+      }]);
+      expect(body).toEqual({
+        provider: "openrouter",
+        source: "remote",
+        models: [{
+          id: "openai/gpt-4o",
+          name: "GPT-4o",
+          family: "OpenAI",
+          contextLength: 128000,
+          maxOutputTokens: 16384,
+          contextLengthSource: "api",
+          maxOutputTokensSource: "api",
+          capabilities: ["reasoning", "vision", "long-context", "tools"],
+        }],
+      });
+      expect(JSON.stringify(body)).not.toContain("sk-or-server-secret");
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("streams LM Studio OpenAI-compatible chunks through the SDK adapter path", async () => {
+    const originalFetch = globalThis.fetch;
+    const request = new FakeRequest({
+      provider: "lmstudio",
+      prompt: "local chat",
+      model: "loaded-local-model",
+      lmStudioBaseUrl: "http://127.0.0.1:1234/v1",
+    });
+    const response = new FakeResponse();
+    let requestUrl: string | undefined;
+    let requestBody: unknown;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requestUrl = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+      requestBody = JSON.parse(String(init?.body ?? "{}"));
+
+      return new Response([
+        'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{"content":"Local "},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{"content":"answer."},"finish_reason":"stop"}]}',
+        "data: [DONE]",
+        "",
+      ].join("\n\n"), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      await handleApiRequest(
+        request as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => response.writableEnded);
+
+      const events = eventsFromSSE(response.chunks.join(""));
+      const runtime = createAgentUXRuntime();
+      runtime.dispatchMany(events);
+      const viewModel = createAgentUXViewModel(runtime.getState());
+
+      expect(requestUrl).toBe("http://127.0.0.1:1234/v1/chat/completions");
+      expect(requestBody).toMatchObject({
+        model: "loaded-local-model",
+        stream: true,
+        messages: [{ role: "user", content: "local chat" }],
+      });
+      expect(events.map((event) => event.type)).toEqual([
+        "run.started",
+        "text.started",
+        "text.delta",
+        "text.delta",
+        "text.finished",
+        "run.finished",
+      ]);
+      expect(viewModel.status).toBe("finished");
+      expect(viewModel.visibleMessages[0].text).toBe("Local answer.");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("maps OpenRouter chat stream chunks into normalized adapter chunks", async () => {
@@ -1078,6 +1310,241 @@ describe("openrouter-webui example", () => {
     }
   }, 30_000);
 
+  browserE2EIt("loads server-side OpenRouter model settings and submits the selected model", async () => {
+    if (!browserE2EExecutable) {
+      throw new Error(browserE2EUnavailableReason ?? "Browser E2E test was not enabled.");
+    }
+
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const chatRequests: Array<Record<string, unknown>> = [];
+    let modelFetches = 0;
+    let server: (ViteDevServer & { url: string }) | undefined;
+    let browser: ChromiumE2ESession | undefined;
+
+    process.env.OPENROUTER_API_KEY = "sk-or-browser-test-key";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+
+      if (url === "https://openrouter.ai/api/v1/models") {
+        modelFetches += 1;
+        return Response.json({
+          data: [
+            {
+              id: "openai/gpt-4o",
+              name: "GPT-4o",
+              context_length: 128000,
+              top_provider: { max_completion_tokens: 16384 },
+              supported_parameters: ["tools", "reasoning"],
+            },
+            {
+              id: DEFAULT_OPENROUTER_MODEL,
+              name: "DeepSeek V4 Flash",
+              context_length: 64000,
+              top_provider: { max_completion_tokens: 8192 },
+              supported_parameters: ["tools"],
+            },
+          ],
+        });
+      }
+
+      if (url === "https://openrouter.ai/api/v1/chat/completions") {
+        chatRequests.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Response(readFileSync(fixturePath, "utf8"), { status: 200 });
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      server = await startOpenRouterExampleServer();
+      browser = await ChromiumE2ESession.launch(browserE2EExecutable);
+      await browser.open(server.url);
+
+      const loaded = await browser.waitForExpression<{
+        keyStatus: string | null;
+        options: string[];
+      }>(`
+        (() => {
+          const select = document.querySelector("#model-select");
+          const keyStatus = document.querySelector("#provider-key-status");
+          if (!(select instanceof HTMLSelectElement) || !keyStatus) return false;
+          const options = Array.from(select.options).map((option) => option.value);
+          return options.includes("openai/gpt-4o") &&
+            keyStatus.textContent?.includes("using OPENROUTER_API_KEY")
+            ? { keyStatus: keyStatus.textContent, options }
+            : false;
+        })()
+      `, 10_000);
+
+      await browser.evaluate(`
+        (() => {
+          const prompt = document.querySelector("#prompt-input");
+          const select = document.querySelector("#model-select");
+          if (!(prompt instanceof HTMLTextAreaElement) || !(select instanceof HTMLSelectElement)) {
+            throw new Error("OpenRouter WebUI model settings controls were not found.");
+          }
+          prompt.value = "use selected model";
+          select.value = "openai/gpt-4o";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          document.querySelector("#run-form").requestSubmit();
+        })()
+      `);
+
+      await browser.waitForExpression(`
+        document.querySelector("#run-status")?.textContent === "finished"
+      `, 10_000);
+
+      expect(loaded.keyStatus).toContain("using OPENROUTER_API_KEY from server env");
+      expect(loaded.options).toContain(DEFAULT_OPENROUTER_MODEL);
+      expect(modelFetches).toBe(1);
+      expect(chatRequests[0]).toMatchObject({
+        model: "openai/gpt-4o",
+        messages: [{ role: "user", content: "use selected model" }],
+      });
+    } finally {
+      await browser?.close();
+      await server?.close();
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  }, 30_000);
+
+  browserE2EIt("drives the UI/UX test workbench with chat bubbles and canonical event observability", async () => {
+    if (!browserE2EExecutable) {
+      throw new Error(browserE2EUnavailableReason ?? "Browser E2E test was not enabled.");
+    }
+
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const chatRequests: Array<Record<string, unknown>> = [];
+    let server: (ViteDevServer & { url: string }) | undefined;
+    let browser: ChromiumE2ESession | undefined;
+
+    process.env.OPENROUTER_API_KEY = "sk-or-browser-test-key";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+
+      if (url === "https://openrouter.ai/api/v1/chat/completions") {
+        chatRequests.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Response(readFileSync(fixturePath, "utf8"), { status: 200 });
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      server = await startOpenRouterExampleServer();
+      browser = await ChromiumE2ESession.launch(browserE2EExecutable);
+      await browser.open(new URL("uiux-test.html", server.url).href);
+
+      const loaded = await browser.waitForExpression<{
+        title: string | null;
+        eventTabs: string[];
+        providerOptions: string[];
+      }>(`
+        (() => {
+          const title = document.querySelector("#workbench-title")?.textContent ?? null;
+          const eventTabs = Array.from(document.querySelectorAll("[data-debug-tab]"))
+            .map((node) => node.textContent ?? "");
+          const provider = document.querySelector("#provider-select");
+          const providerOptions = provider instanceof HTMLSelectElement
+            ? Array.from(provider.options).map((option) => option.value)
+            : [];
+          return title?.includes("Agent UX Workbench") &&
+            eventTabs.includes("Events") &&
+            eventTabs.includes("ViewModel") &&
+            providerOptions.includes("openrouter")
+            ? { title, eventTabs, providerOptions }
+            : false;
+        })()
+      `, 10_000);
+
+      await browser.evaluate(`
+        (() => {
+          const prompt = document.querySelector("#prompt-input");
+          if (!(prompt instanceof HTMLTextAreaElement)) {
+            throw new Error("Workbench prompt input was not found.");
+          }
+          prompt.value = "show the canonical stream";
+          document.querySelector("#run-form").requestSubmit();
+        })()
+      `);
+
+      const finalState = await browser.waitForExpression<{
+        runStatus: string | null;
+        userBubble: string | null;
+        assistantBubble: string | null;
+        eventTypes: string[];
+        pipeline: string | null;
+        diagnostic: string | null;
+        viewModelText: string | null;
+      }>(`
+        (() => {
+          const eventTypes = Array.from(document.querySelectorAll("#event-stream [data-event-type]"))
+            .map((node) => node.getAttribute("data-event-type") ?? "");
+          const state = {
+            runStatus: document.querySelector("#run-status")?.textContent,
+            userBubble: document.querySelector("#chat-transcript .chat-bubble.user")?.textContent ?? null,
+            assistantBubble: document.querySelector("#chat-transcript .chat-bubble.assistant")?.textContent ?? null,
+            eventTypes,
+            pipeline: document.querySelector("#pipeline-view")?.textContent ?? null,
+            diagnostic: document.querySelector("#diagnostic-summary")?.textContent ?? null,
+            viewModelText: document.querySelector("#viewmodel-panel")?.textContent ?? null,
+          };
+          return state.runStatus === "finished" &&
+            state.userBubble?.includes("show the canonical stream") &&
+            state.assistantBubble?.includes("Hello from OpenRouter.") &&
+            eventTypes.includes("run.started") &&
+            eventTypes.includes("text.delta") &&
+            eventTypes.includes("run.finished") &&
+            state.pipeline?.includes("Provider") &&
+            state.pipeline?.includes("Adapter") &&
+            state.pipeline?.includes("Runtime") &&
+            state.diagnostic?.includes("finished") &&
+            state.viewModelText?.includes("visibleMessages")
+            ? state
+            : false;
+        })()
+      `, 10_000);
+
+      expect(loaded.title).toContain("Agent UX Workbench");
+      expect(loaded.eventTabs).toEqual(expect.arrayContaining([
+        "Events",
+        "State",
+        "ViewModel",
+        "Transport",
+      ]));
+      expect(loaded.providerOptions).toContain("lmstudio");
+      expect(finalState.assistantBubble).toContain("Hello from OpenRouter.");
+      expect(finalState.diagnostic).toContain("SDK event stream reached finished");
+      expect(chatRequests[0]).toMatchObject({
+        messages: [{ role: "user", content: "show the canonical stream" }],
+      });
+    } finally {
+      await browser?.close();
+      await server?.close();
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  }, 30_000);
+
   browserE2EIt("drives browser capability attach and renders the final tray state", async () => {
     if (!browserE2EExecutable) {
       throw new Error(browserE2EUnavailableReason ?? "Browser E2E test was not enabled.");
@@ -1795,6 +2262,10 @@ function eventTypesFromSSE(input: string): string[] {
   return eventsFromSSE(input).map((event) => event.type);
 }
 
+function jsonFromResponse<T>(response: FakeResponse): T {
+  return JSON.parse(response.chunks.join("")) as T;
+}
+
 async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void> {
   const start = Date.now();
   while (!predicate()) {
@@ -2093,15 +2564,16 @@ function formatExceptionDetails(details: NonNullable<CDPCommandResult["exception
 }
 
 class FakeRequest implements AsyncIterable<Buffer> {
-  readonly method = "POST";
+  readonly method: string;
   readonly url: string;
   readonly headers = {};
   private readonly body: string;
   private readonly closeListeners = new Set<() => void>();
 
-  constructor(body: unknown, url = "/api/runs") {
-    this.body = JSON.stringify(body);
+  constructor(body: unknown, url = "/api/runs", method = "POST") {
+    this.body = body === undefined ? "" : JSON.stringify(body);
     this.url = url;
+    this.method = method;
   }
 
   on(event: string, listener: () => void): this {

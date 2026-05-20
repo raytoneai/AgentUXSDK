@@ -7,6 +7,121 @@ import {
 
 export const DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4-flash";
 
+export type OpenRouterModelCapability =
+  | "reasoning"
+  | "vision"
+  | "code"
+  | "long-context"
+  | "structured-output"
+  | "tools"
+  | "web-search";
+
+export type OpenRouterModelOption = {
+  id: string;
+  name: string;
+  family: string;
+  contextLength: number;
+  maxOutputTokens: number;
+  contextLengthSource?: "api" | "estimated";
+  maxOutputTokensSource?: "api" | "estimated" | "unknown";
+  capabilities?: OpenRouterModelCapability[];
+};
+
+type RawOpenRouterModel = Record<string, unknown>;
+
+export const FALLBACK_OPENROUTER_MODELS: OpenRouterModelOption[] = [
+  {
+    id: DEFAULT_OPENROUTER_MODEL,
+    name: "DeepSeek V4 Flash",
+    family: "DeepSeek",
+    contextLength: 64000,
+    maxOutputTokens: 8192,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["code", "tools"],
+  },
+  {
+    id: "anthropic/claude-sonnet-4",
+    name: "Claude Sonnet 4",
+    family: "Anthropic",
+    contextLength: 200000,
+    maxOutputTokens: 8192,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["vision", "code", "long-context", "tools"],
+  },
+  {
+    id: "anthropic/claude-3.5-sonnet",
+    name: "Claude 3.5 Sonnet",
+    family: "Anthropic",
+    contextLength: 200000,
+    maxOutputTokens: 8192,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["vision", "code", "long-context", "tools"],
+  },
+  {
+    id: "openai/gpt-4o",
+    name: "GPT-4o",
+    family: "OpenAI",
+    contextLength: 128000,
+    maxOutputTokens: 16384,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["vision", "code", "long-context", "tools"],
+  },
+  {
+    id: "openai/gpt-4o-mini",
+    name: "GPT-4o Mini",
+    family: "OpenAI",
+    contextLength: 128000,
+    maxOutputTokens: 16384,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["vision", "long-context", "tools"],
+  },
+  {
+    id: "google/gemini-2.0-flash-exp:free",
+    name: "Gemini 2.0 Flash (Free)",
+    family: "Google",
+    contextLength: 1000000,
+    maxOutputTokens: 8192,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["vision", "long-context", "tools"],
+  },
+  {
+    id: "google/gemini-pro-1.5",
+    name: "Gemini Pro 1.5",
+    family: "Google",
+    contextLength: 2000000,
+    maxOutputTokens: 8192,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["vision", "long-context", "tools"],
+  },
+  {
+    id: "deepseek/deepseek-chat",
+    name: "DeepSeek Chat",
+    family: "DeepSeek",
+    contextLength: 64000,
+    maxOutputTokens: 8192,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["code", "tools"],
+  },
+  {
+    id: "meta-llama/llama-3.1-70b-instruct",
+    name: "Llama 3.1 70B",
+    family: "Meta",
+    contextLength: 131072,
+    maxOutputTokens: 4096,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    capabilities: ["code", "long-context", "tools"],
+  },
+];
+
 export type OpenRouterChatMessage =
   | {
     role: "system" | "user";
@@ -170,6 +285,59 @@ export type OpenRouterChatStreamOptions = ReasoningAdapterOptions & {
   toolChoice?: OpenRouterToolChoice;
 };
 
+export function getOpenRouterApiKeyValidationError(apiKey: string): string | undefined {
+  const trimmed = apiKey.trim();
+  if (trimmed.length === 0) {
+    return "OPENROUTER_API_KEY is missing.";
+  }
+  if (!trimmed.startsWith("sk-or-")) {
+    return "OPENROUTER_API_KEY should start with sk-or-.";
+  }
+  return undefined;
+}
+
+export async function fetchOpenRouterModels(options: {
+  apiKey: string;
+  fetchFn?: typeof fetch;
+}): Promise<OpenRouterModelOption[]> {
+  const keyError = getOpenRouterApiKeyValidationError(options.apiKey);
+  if (keyError) {
+    throw new OpenRouterRequestError(keyError, {
+      code: "OPENROUTER_API_KEY_INVALID",
+      retryable: false,
+    });
+  }
+
+  const response = await (options.fetchFn ?? fetch)("https://openrouter.ai/api/v1/models", {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${options.apiKey}`,
+      "Content-Type": "application/json",
+    },
+  });
+
+  if (!response.ok) {
+    throw new OpenRouterRequestError(
+      `OpenRouter models request failed with HTTP ${response.status}.`,
+      {
+        status: response.status,
+        code: String(response.status),
+        retryable: response.status === 429 || response.status >= 500,
+      },
+    );
+  }
+
+  const data = await response.json() as unknown;
+  const rawModels = readRawOpenRouterModels(data);
+  return rawModels
+    .map(normalizeOpenRouterModel)
+    .filter((model): model is OpenRouterModelOption => model !== undefined)
+    .sort((left, right) => {
+      const family = left.family.localeCompare(right.family);
+      return family === 0 ? left.name.localeCompare(right.name) : family;
+    });
+}
+
 export class OpenRouterRequestError extends Error {
   readonly status?: number;
   readonly code?: string;
@@ -241,6 +409,168 @@ export async function* streamOpenRouterChatCompletions(
   }
 
   yield* parseOpenRouterChatCompletionSSE(decodeTextStream(response.body));
+}
+
+function readRawOpenRouterModels(data: unknown): RawOpenRouterModel[] {
+  if (Array.isArray(data)) {
+    return data.filter(isRecord);
+  }
+  if (!isRecord(data)) {
+    return [];
+  }
+  if (Array.isArray(data.data)) {
+    return data.data.filter(isRecord);
+  }
+  if (Array.isArray(data.models)) {
+    return data.models.filter(isRecord);
+  }
+  return [];
+}
+
+function normalizeOpenRouterModel(rawModel: RawOpenRouterModel): OpenRouterModelOption | undefined {
+  const id = typeof rawModel.id === "string" ? rawModel.id : undefined;
+  if (!id) {
+    return undefined;
+  }
+
+  const name = typeof rawModel.name === "string" && rawModel.name.length > 0 ? rawModel.name : id;
+  const apiContextLength = readModelContext(rawModel);
+  const apiMaxOutputTokens = readModelOutputLimit(rawModel);
+  const contextLength = apiContextLength ?? inferContextLengthFromId(id);
+  const maxOutputTokens = apiMaxOutputTokens ?? 0;
+  const capabilities = inferModelCapabilities(rawModel, id, name, contextLength);
+
+  return {
+    id,
+    name,
+    family: familyFromModelId(id),
+    contextLength,
+    maxOutputTokens,
+    contextLengthSource: apiContextLength ? "api" : "estimated",
+    maxOutputTokensSource: apiMaxOutputTokens ? "api" : "unknown",
+    capabilities: capabilities.length > 0 ? capabilities : undefined,
+  };
+}
+
+function readModelContext(rawModel: RawOpenRouterModel): number | undefined {
+  const topProvider = isRecord(rawModel.top_provider) ? rawModel.top_provider : undefined;
+  return readPositiveNumber(rawModel.context_length)
+    ?? readPositiveNumber(rawModel.contextLength)
+    ?? readPositiveNumber(rawModel.context_window)
+    ?? readPositiveNumber(rawModel.contextWindow)
+    ?? readPositiveNumber(rawModel.max_context_length)
+    ?? readPositiveNumber(rawModel.maxContextLength)
+    ?? readPositiveNumber(topProvider?.context_length);
+}
+
+function readModelOutputLimit(rawModel: RawOpenRouterModel): number | undefined {
+  const topProvider = isRecord(rawModel.top_provider) ? rawModel.top_provider : undefined;
+  return readPositiveNumber(rawModel.max_output_tokens)
+    ?? readPositiveNumber(rawModel.maxOutputTokens)
+    ?? readPositiveNumber(rawModel.max_completion_tokens)
+    ?? readPositiveNumber(rawModel.maxCompletionTokens)
+    ?? readPositiveNumber(topProvider?.max_completion_tokens);
+}
+
+function readPositiveNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return undefined;
+}
+
+function inferContextLengthFromId(id: string): number {
+  const lower = id.toLowerCase();
+  if (lower.includes("1m") || lower.includes("1000k")) return 1_000_000;
+  if (lower.includes("256k")) return 262_144;
+  if (lower.includes("200k") || lower.includes("claude")) return 200_000;
+  if (lower.includes("128k") || lower.includes("qwen") || lower.includes("gemini")) return 131_072;
+  if (lower.includes("64k") || lower.includes("deepseek")) return 64_000;
+  if (lower.includes("32k")) return 32_000;
+  return 32_768;
+}
+
+function inferModelCapabilities(
+  rawModel: RawOpenRouterModel,
+  id: string,
+  name: string,
+  contextLength: number,
+): OpenRouterModelCapability[] {
+  const lower = `${id} ${name}`.toLowerCase();
+  const supportedParameters = readStringArray(rawModel.supported_parameters).map((item) => item.toLowerCase());
+  const capabilities: OpenRouterModelCapability[] = [];
+
+  if (
+    lower.includes("o1") ||
+    lower.includes("o3") ||
+    lower.includes("reasoner") ||
+    lower.includes("r1") ||
+    lower.includes("thinking") ||
+    supportedParameters.includes("reasoning") ||
+    supportedParameters.includes("reasoning_effort")
+  ) {
+    capabilities.push("reasoning");
+  }
+  if (
+    lower.includes("vision") ||
+    lower.includes("gpt-4o") ||
+    lower.includes("claude-3") ||
+    lower.includes("claude-sonnet") ||
+    lower.includes("gemini") ||
+    lower.includes("vl")
+  ) {
+    capabilities.push("vision");
+  }
+  if (lower.includes("coder") || lower.includes("code") || lower.includes("deepseek-v")) {
+    capabilities.push("code");
+  }
+  if (contextLength > 100000) {
+    capabilities.push("long-context");
+  }
+  if (supportedParameters.includes("structured_outputs") || lower.includes("json")) {
+    capabilities.push("structured-output");
+  }
+  if (supportedParameters.includes("tools") || supportedParameters.includes("tool_choice")) {
+    capabilities.push("tools");
+  }
+  if (supportedParameters.includes("web_search_options") || lower.includes("search")) {
+    capabilities.push("web-search");
+  }
+
+  return capabilities;
+}
+
+function readStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function familyFromModelId(id: string): string {
+  const prefix = id.split("/")[0]?.toLowerCase() ?? "";
+  switch (prefix) {
+    case "anthropic":
+      return "Anthropic";
+    case "openai":
+      return "OpenAI";
+    case "google":
+      return "Google";
+    case "deepseek":
+      return "DeepSeek";
+    case "meta":
+    case "meta-llama":
+      return "Meta";
+    default:
+      return prefix.length > 0 ? prefix[0].toUpperCase() + prefix.slice(1) : "Other";
+  }
+}
+
+function isRecord(value: unknown): value is RawOpenRouterModel {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export async function* parseOpenRouterChatCompletionSSE(

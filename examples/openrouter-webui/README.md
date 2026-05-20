@@ -26,6 +26,8 @@ Open the URL printed by Vite. The default model is `deepseek/deepseek-v4-flash`.
 
 `OPENROUTER_API_KEY` is read only by the local server middleware. Browser code never calls OpenRouter directly and never receives the key.
 
+The original page is available at `/`. A second debug-focused UI is available at `/uiux-test.html`. It keeps the left side as a plain chat surface and uses the right side for canonical event, runtime state, render view model, transport, and endpoint inspection. It can run against OpenRouter or a local LM Studio OpenAI-compatible endpoint, defaulting to `http://127.0.0.1:1234/v1/chat/completions`.
+
 Enable `Demo tool` in the UI to send a forced OpenRouter function tool call. The local adapter maps the provider `tool_calls` stream into canonical `tool.call.*` events and stops at `tool.call.awaiting_approval`. The Tools panel can then send `tool.call.approval.submitted` to the local `/api/client-events` endpoint; the server executes the built-in demo lookup tool, publishes correlated `tool.call.running/result/finished` events, sends the result back to OpenRouter, and streams the final assistant answer before finishing the run. If a model rejects `tool_choice`, switch to an OpenRouter model with tool-call support.
 
 Enable `Demo UI artifact` to stream a local P0 `artifact.kind = "ui"` form artifact without calling OpenRouter. The main timeline renders the form through runtime and render-core, and submitting it posts an `artifact.action.submitted` client event to `/api/client-events`.
