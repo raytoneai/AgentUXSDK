@@ -552,6 +552,44 @@ describe("Agent UX runtime reducer behavior", () => {
     });
   });
 
+  it("does not hide public reasoning when a hidden private continuation arrives", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.reasoningSummary(
+        meta(2, { visibility: "user" }),
+        {
+          reasoningId: "rsn_safe",
+          summary: "Public reasoning summary",
+          kind: "summary",
+        },
+      ),
+      agentUXEventBuilders.reasoningPrivate(
+        meta(3, { visibility: "hidden" }),
+        {
+          reasoningId: "rsn_safe",
+          kind: "encrypted",
+          value: "opaque-private-continuation",
+          provider: "openai",
+        },
+      ),
+    ]);
+
+    expect(state.runs.run_inline?.reasoning.rsn_safe).toMatchObject({
+      visibility: "user",
+      hasPublicSignal: true,
+      summary: "Public reasoning summary",
+      privateContinuations: [
+        {
+          kind: "encrypted",
+          value: "opaque-private-continuation",
+          provider: "openai",
+          visibility: "hidden",
+          createdAt: 1760000020003,
+        },
+      ],
+    });
+  });
+
   it("marks private-only reasoning as non-public until a public reasoning event arrives", () => {
     const privateOnlyState = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), {}),

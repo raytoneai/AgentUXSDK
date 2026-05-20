@@ -975,7 +975,7 @@ function upsertReasoningPrivate(
     startedAt: existing?.startedAt ?? event.ts,
     updatedAt: event.ts,
     finishedAt: existing?.finishedAt,
-    ...visibilityProperty(mergeVisibility(existing?.visibility, event.visibility)),
+    ...visibilityProperty(existing?.visibility),
   };
 
   return {
