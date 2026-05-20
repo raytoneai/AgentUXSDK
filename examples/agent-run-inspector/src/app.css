@@ -28,6 +28,12 @@
   --tx-mut: #6b7b8e;
   --tx-dis: #9a9a93;
   --tx-inv: #f2eee6;
+  --motion-fast: 140ms;
+  --motion-med: 240ms;
+  --motion-slow: 420ms;
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -218,11 +224,15 @@ button:disabled {
 
 @keyframes thinkingShimmer {
   0% {
-    background-position: 200% 0;
+    opacity: 0.58;
+  }
+
+  50% {
+    opacity: 1;
   }
 
   100% {
-    background-position: -200% 0;
+    opacity: 0.58;
   }
 }
 
@@ -235,6 +245,40 @@ button:disabled {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes timelineRise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes previewReveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.72;
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+@keyframes progressSweep {
+  from {
+    transform: translateX(-120%);
+  }
+
+  to {
+    transform: translateX(260%);
   }
 }
 
@@ -256,18 +300,8 @@ button:disabled {
 }
 
 .thinking-shimmer {
-  background: linear-gradient(
-    90deg,
-    rgba(14, 42, 71, 0.32) 0%,
-    rgba(14, 42, 71, 0.32) 30%,
-    rgba(14, 42, 71, 1) 50%,
-    rgba(14, 42, 71, 0.32) 70%,
-    rgba(14, 42, 71, 0.32) 100%
-  );
-  background-clip: text;
-  background-size: 200% 100%;
-  color: transparent;
-  animation: thinkingShimmer 2.6s linear infinite;
+  color: var(--navy-900);
+  animation: thinkingShimmer 1.8s var(--ease-in-out) infinite;
 }
 
 .scrollbar-soft::-webkit-scrollbar {
@@ -291,6 +325,7 @@ button:disabled {
   background: linear-gradient(180deg, #fff 0%, var(--canvas) 100%);
   box-shadow: var(--shadow);
   padding: 16px;
+  animation: cardEnter var(--motion-slow) var(--ease-out-expo);
 }
 
 .agent-console-head {
@@ -340,12 +375,24 @@ button:disabled {
   gap: 9px;
 }
 
-.agent-disclosure,
-.message-entry,
-.artifact-entry,
-.error-entry,
-.approval-card {
-  animation: cardEnter 240ms cubic-bezier(0.16, 1, 0.3, 1);
+.agent-timeline > * {
+  animation: timelineRise var(--motion-med) var(--ease-out-expo) both;
+}
+
+.agent-timeline > *:nth-child(2) {
+  animation-delay: 35ms;
+}
+
+.agent-timeline > *:nth-child(3) {
+  animation-delay: 70ms;
+}
+
+.agent-timeline > *:nth-child(4) {
+  animation-delay: 105ms;
+}
+
+.agent-timeline > *:nth-child(n + 5) {
+  animation-delay: 140ms;
 }
 
 .agent-disclosure {
@@ -353,6 +400,14 @@ button:disabled {
   border: 1px solid var(--ink-100);
   border-radius: 8px;
   background: #fff;
+  transition: border-color var(--motion-fast) var(--ease-out-quart),
+    box-shadow var(--motion-fast) var(--ease-out-quart),
+    transform var(--motion-fast) var(--ease-out-quart);
+}
+
+.agent-disclosure:hover {
+  border-color: rgba(14, 42, 71, 0.18);
+  box-shadow: 0 6px 20px -18px rgba(14, 42, 71, 0.34);
 }
 
 .agent-disclosure summary {
@@ -365,6 +420,11 @@ button:disabled {
   cursor: pointer;
   list-style: none;
   user-select: none;
+  transition: background-color var(--motion-fast) var(--ease-out-quart);
+}
+
+.agent-disclosure summary:hover {
+  background: rgba(14, 42, 71, 0.03);
 }
 
 .agent-disclosure summary::-webkit-details-marker {
@@ -395,6 +455,23 @@ button:disabled {
   white-space: nowrap;
 }
 
+.agent-disclosure-motion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 300ms var(--ease-out-expo),
+    opacity var(--motion-med) var(--ease-out-quart);
+}
+
+.agent-disclosure[open] > .agent-disclosure-motion {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.agent-disclosure-motion > * {
+  overflow: hidden;
+}
+
 .reasoning-card[data-kind="raw"] summary code,
 .reasoning-card[data-kind="debug_raw"] summary code {
   background: var(--danger-soft);
@@ -402,8 +479,8 @@ button:disabled {
 }
 
 .reasoning-card[data-kind="summary"] {
-  border-left: 4px solid var(--ok);
-  background: linear-gradient(90deg, var(--ok-soft), #fff 22%);
+  border-color: rgba(15, 118, 110, 0.28);
+  background: var(--ok-soft);
 }
 
 .reasoning-card[data-kind="summary"] summary code {
@@ -412,8 +489,8 @@ button:disabled {
 }
 
 .reasoning-card[data-kind="status"] {
-  border-left: 4px solid var(--ink-200);
-  background: linear-gradient(90deg, var(--surface-muted), #fff 22%);
+  border-color: var(--ink-200);
+  background: var(--surface-muted);
 }
 
 .reasoning-card[data-kind="encrypted"] summary code {
@@ -423,18 +500,19 @@ button:disabled {
 
 .reasoning-card[data-kind="raw"],
 .reasoning-card[data-kind="debug_raw"] {
-  border-left: 4px solid var(--danger);
-  background: linear-gradient(90deg, var(--danger-soft), #fff 22%);
+  border-color: rgba(180, 35, 24, 0.28);
+  background: var(--danger-soft);
 }
 
 .reasoning-card[data-kind="encrypted"] {
-  border-left: 4px dashed var(--ink-200);
-  background: linear-gradient(90deg, var(--surface-muted), #fff 22%);
+  border-style: dashed;
+  border-color: var(--ink-200);
+  background: var(--surface-muted);
 }
 
 .reasoning-card[data-kind="thinking"] {
-  border-left: 4px solid var(--accent);
-  background: linear-gradient(90deg, var(--accent-soft), #fff 22%);
+  border-color: rgba(37, 99, 235, 0.28);
+  background: var(--accent-soft);
 }
 
 .reasoning-card[data-kind="thinking"] summary code {
@@ -452,7 +530,7 @@ button:disabled {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 2.3;
-  transition: transform 180ms ease;
+  transition: transform var(--motion-med) var(--ease-out-expo);
 }
 
 .agent-disclosure[open] > summary .chevron {
@@ -495,6 +573,45 @@ button:disabled {
   border-top-color: var(--tx-mut);
   border-radius: 999px;
   animation: softSpin 1.4s linear infinite;
+}
+
+.tool-glyph {
+  display: inline-flex;
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(14, 42, 71, 0.12);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--tx-mut);
+}
+
+.tool-glyph svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.tool-glyph[data-kind="write"],
+.tool-glyph[data-kind="shell"] {
+  color: var(--warn);
+}
+
+.tool-glyph[data-kind="web"],
+.tool-glyph[data-kind="search"] {
+  color: var(--accent);
+}
+
+.tool-glyph[data-kind="data"],
+.tool-glyph[data-kind="git"],
+.tool-glyph[data-kind="code"] {
+  color: var(--navy-700);
 }
 
 .agent-disclosure-body {
@@ -575,7 +692,7 @@ button:disabled {
   border-radius: 8px;
   background: var(--warn-soft);
   padding: 12px;
-  animation: cardEnter 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: cardEnter var(--motion-slow) var(--ease-out-expo);
 }
 
 .awaiting-banner[data-reason="verification_failed"] {
@@ -685,6 +802,13 @@ button:disabled {
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 1px 2px rgba(14, 42, 71, 0.05), 0 12px 32px -16px rgba(14, 42, 71, 0.18);
+  transition: border-color var(--motion-fast) var(--ease-out-quart),
+    box-shadow var(--motion-fast) var(--ease-out-quart),
+    transform var(--motion-fast) var(--ease-out-quart);
+}
+
+.approval-card:hover {
+  box-shadow: 0 2px 3px rgba(14, 42, 71, 0.05), 0 18px 38px -24px rgba(14, 42, 71, 0.32);
 }
 
 .approval-card[data-danger="true"] {
@@ -696,6 +820,10 @@ button:disabled {
   gap: 10px;
   align-items: center;
   padding: 12px;
+}
+
+.approval-card header .tool-glyph {
+  margin-left: -3px;
 }
 
 .approval-card header strong {
@@ -731,6 +859,31 @@ button:disabled {
   gap: 8px;
   border-top: 1px solid var(--ink-100);
   padding: 9px 12px;
+}
+
+.approval-card button,
+.artifact-action-row button,
+.code-chrome button,
+.awaiting-banner button {
+  transition: background-color var(--motion-fast) var(--ease-out-quart),
+    border-color var(--motion-fast) var(--ease-out-quart),
+    color var(--motion-fast) var(--ease-out-quart),
+    opacity var(--motion-fast) var(--ease-out-quart),
+    transform var(--motion-fast) var(--ease-out-quart);
+}
+
+.approval-card button:not(:disabled):hover,
+.artifact-action-row button:not(:disabled):hover,
+.code-chrome button:not(:disabled):hover,
+.awaiting-banner button:not(:disabled):hover {
+  transform: translateY(-1px);
+}
+
+.approval-card button:not(:disabled):active,
+.artifact-action-row button:not(:disabled):active,
+.code-chrome button:not(:disabled):active,
+.awaiting-banner button:not(:disabled):active {
+  transform: translateY(0) scale(0.98);
 }
 
 .approval-card .danger-action {
@@ -779,6 +932,11 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.json-preview pre code {
+  display: block;
+  animation: previewReveal var(--motion-slow) var(--ease-out-expo) both;
+}
+
 .progress-preview {
   display: grid;
   gap: 6px;
@@ -793,10 +951,22 @@ button:disabled {
 }
 
 .progress-preview i {
+  position: relative;
+  overflow: hidden;
   display: block;
   height: 4px;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--navy-900), var(--gold-500));
+  transition: width var(--motion-slow) var(--ease-out-expo);
+}
+
+.progress-preview i::after {
+  position: absolute;
+  inset: 0;
+  width: 36%;
+  background: rgba(255, 255, 255, 0.38);
+  content: "";
+  animation: progressSweep 1.8s var(--ease-in-out) infinite;
 }
 
 .message-entry,
@@ -806,6 +976,13 @@ button:disabled {
   border-radius: 8px;
   background: #fff;
   padding: 11px;
+  transition: border-color var(--motion-fast) var(--ease-out-quart),
+    box-shadow var(--motion-fast) var(--ease-out-quart);
+}
+
+.message-entry[data-streaming="true"] {
+  border-color: rgba(37, 99, 235, 0.24);
+  box-shadow: 0 10px 32px -28px rgba(37, 99, 235, 0.42);
 }
 
 .message-entry header,
@@ -842,6 +1019,7 @@ button:disabled {
   border: 1px solid var(--ink-100);
   border-radius: 8px;
   background: #111827;
+  animation: cardEnter var(--motion-med) var(--ease-out-expo);
 }
 
 .code-chrome {
@@ -891,7 +1069,7 @@ button:disabled {
   border-radius: 999px;
   background: #e5e7eb;
   transform: translateY(2px);
-  animation: caretBlink 1.05s ease-in-out infinite;
+  animation: caretBlink 1.05s var(--ease-in-out) infinite;
 }
 
 .agent-message-text .stream-caret {
@@ -1002,30 +1180,35 @@ button:disabled {
 
 .timeline-item {
   border: 1px solid var(--border);
-  border-left: 4px solid var(--surface-muted);
   border-radius: 8px;
   padding: 10px;
   background: #fff;
+  transition: border-color var(--motion-fast) var(--ease-out-quart),
+    background-color var(--motion-fast) var(--ease-out-quart);
 }
 
 .timeline-item[data-kind="reasoning"] {
-  border-left-color: #7c3aed;
+  border-color: rgba(37, 99, 235, 0.24);
+  background: var(--accent-soft);
 }
 
 .timeline-item[data-kind="step"] {
-  border-left-color: var(--warn);
+  border-color: rgba(154, 91, 0, 0.26);
+  background: var(--warn-soft);
 }
 
 .timeline-item[data-kind="tool"] {
-  border-left-color: var(--accent);
+  border-color: rgba(37, 99, 235, 0.24);
 }
 
 .timeline-item[data-kind="artifact"] {
-  border-left-color: var(--ok);
+  border-color: rgba(15, 118, 110, 0.28);
+  background: var(--ok-soft);
 }
 
 .timeline-item[data-kind="error"] {
-  border-left-color: var(--danger);
+  border-color: rgba(180, 35, 24, 0.24);
+  background: var(--danger-soft);
 }
 
 .timeline-item header {
@@ -1090,7 +1273,7 @@ button:disabled {
   gap: 8px;
   margin-top: 9px;
   padding-left: 12px;
-  border-left: 2px solid var(--border);
+  border-left: 1px solid var(--border);
 }
 
 .key-values {
