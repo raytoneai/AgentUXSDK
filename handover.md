@@ -20,9 +20,9 @@ Execution priority after M27:
 3. Done: remove the historical LangChain adapter placeholder so it stops looking like an active roadmap signal.
 4. Done: implement the finalized reasoning/CoT policy plan below. This landed before M28 release hardening because it changes protocol semantics and safety boundaries.
 5. Done: implement the pause + assessment protocol plan below. This landed before M28 release hardening because it changes run-status semantics (paused/resumable runs) and adds an assessment payload shape that downstream events depend on.
-6. Next: build `examples/agent-run-inspector` as SDK dogfood before M28. The inspector should consume the canonical runtime/render-core surface directly and stress fixtures/live streams before AG-UI bridge design pulls the SDK toward another protocol's shape.
-7. Then build `examples/ag-ui-bridge` or `@agent-ux/bridge-ag-ui` as a compatibility spike after the inspector has validated AgentUX's own canonical surface.
-8. Then build a research workflow console dogfood app. Prefer research over support triage because it naturally stresses long-running tool progress, artifacts, scoped verification steps, `awaiting_input`, and assessment.
+6. Done: build `examples/agent-run-inspector` as SDK dogfood before M28. The inspector consumes the canonical runtime/render-core surface directly and stresses fixtures/live streams before AG-UI bridge design pulls the SDK toward another protocol's shape.
+7. Done: build `examples/ag-ui-bridge` as an example-local compatibility spike after the inspector validated AgentUX's own canonical surface.
+8. Next: upgrade `examples/agent-run-inspector` into an offline research-workflow playground. Keep the research dogfood inside the inspector until the visual decisions stabilize; do not start a separate `examples/research-workflow-console` app yet.
 9. Then implement M28 release hardening. CI preflight exists; provenance/signing, publish automation, per-package changelog policy, and pre-1.0 semver/deprecation policy are still open.
 10. Then implement a second request-owning adapter, preferably OpenAI first, to prove `ReasoningRequestPolicy` outside the OpenRouter example before extracting any reusable reference server/harness.
 11. Add a live smoke matrix for real provider paths.
@@ -179,6 +179,8 @@ Completed:
 - `@agent-ux/render-core` now distinguishes `status`, `summary`, `thinking`, and `debug` display modes. Provider raw/debug reasoning is hidden unless debug display and `showProviderRaw` are both explicitly enabled; records created only by `reasoning.private` are omitted entirely so ordinary view models do not leak the private `reasoningId`.
 - `@agent-ux/render-core` now surfaces `awaiting_input`, run assessment, awaiting-input metadata, step timeline items, and `groupTimelineByScope()`.
 - `@agent-ux/react`, `@agent-ux/vue`, and `@agent-ux/svelte` now expose `{ historical, active }` message split helpers that keep historical message references stable while the active streaming message updates.
+- `examples/agent-run-inspector` now dogfoods fixture/pasted/live stream replay, canonical event tables, runtime summaries, render-core timelines, scoped step trees, awaiting-input/assessment/heartbeat panels, state patch previews, reasoning privacy audit, and React message splitting.
+- `examples/ag-ui-bridge` now proves an example-local AG-UI compatibility spike. It maps AG-UI text/tool/state/reasoning/encrypted/custom/activity surfaces into canonical AgentUX events, maps enough AgentUX events back to AG-UI-compatible events, maps `ACTIVITY_*` to `artifact.*` UI artifacts without protocol expansion, and keeps encrypted reasoning in `reasoning.private`.
 - `@agent-ux/adapters-core` now separates request policy from capture policy and exposes `shouldCaptureProviderRawReasoning`.
 - `@agent-ux/adapters-openai` now handles OpenAI-compatible Chat Completions chunks without a top-level event type and maps local LM Studio/vLLM-style `delta.reasoning_content` only behind explicit debug capture.
 - `examples/openrouter-webui` and `examples/openrouter-react` expose minimal reasoning request controls for auto/off/effort/budget modes and excluding provider reasoning from responses.
@@ -196,16 +198,14 @@ Not completed:
 
 - OpenRouter annotations, images, audio, logprobs, and native multimodal output fields are typed as provider fields but not mapped into canonical protocol families.
 - Packaged OpenAI/Anthropic/Gemini adapters declare reasoning capabilities, but request-side `ReasoningRequestPolicy` mapping is only implemented in the OpenRouter example request owner.
-- AG-UI bridge mapping for the finalized reasoning semantics is not implemented yet.
+- A publishable `@agent-ux/bridge-ag-ui` package is not implemented yet. Current AG-UI compatibility is an example-local spike only.
 - Full markdown rendering.
 - Anthropic/Gemini SDK usage or automated live provider smoke tests.
 - Proven provider neutrality beyond OpenAI/OpenRouter, live-validated Anthropic Messages, and live-validated Gemini GenerateContent-shaped streams.
 - Actual npm package publishing.
 - Public repository URL confirmation. The intended repo is now `https://github.com/flamingtonForAI/agent-ux-sdk`, currently private and empty; make it publicly accessible or replace it with the final public source URL before publishing public npm packages.
 - Release process hardening: provenance/signing, CI release automation, per-package changelog strategy, and pre-1.0 semver/deprecation policy.
-- Agent Run Inspector dogfood app. Existing examples prove OpenRouter/WebUI paths, but no app yet consumes the full canonical view-model surface for replay, scoped steps, assessments, awaiting input, heartbeat context, state patches, and reasoning privacy audit.
-- AG-UI bridge. Build only after the inspector validates AgentUX's own canonical UI semantics; do not let AG-UI `ACTIVITY_*` or reasoning message shapes decide AgentUX protocol additions prematurely.
-- Research workflow console dogfood app.
+- Inspector offline playground: scenario library, grouped fixture selector, single-event inject controls, and browser-smoked visual coverage for reasoning, scoped steps, tool approval, artifacts, awaiting input, and heartbeat context.
 - Ecosystem compatibility policy is documented for `0.1.x`: packages are ESM-only and internal dependencies are lockstep-pinned to exact versions such as `0.1.0`. Changing to caret ranges, independent versioning, or dual ESM/CJS is a later compatibility decision.
 - Production tool approval UI.
 - Reusable tool registry/runtime APIs.
@@ -216,26 +216,33 @@ Not completed:
 Recommended next `/goal`:
 
 ```txt
-Build examples/agent-run-inspector as SDK dogfood before M28.
+Upgrade examples/agent-run-inspector into an offline frontend playground before M28.
 
 Scope:
-- fixture replay from JSONL files and pasted event streams
-- optional live SSE URL input
-- canonical event table with seq/type/visibility filtering
-- runtime state summary and render-core timeline
-- scoped step tree via groupTimelineByScope()
-- run status, awaiting_input, assessment, and heartbeat.context panels
-- state.snapshot/state.patch preview
-- reasoning privacy audit that proves reasoning.private value/id do not leak through ordinary view models
-- React wrapper message split display for { historical, active }
+- Add scenario-first micro fixtures under fixtures/events/scenarios/*.events.jsonl.
+- Add grouped fixture selection in examples/agent-run-inspector.
+- Add a collapsed single-event inject panel with event type, runId, JSON payload, and append-only Inject.
+- Cover the initial 18 scenarios across reasoning, scoped steps, tool lifecycle/approval, message segment stability, artifacts, awaiting_input/resume, and heartbeat context.
+- Use reasoning.delta { kind: "debug_raw", providerRaw: true } for debug/raw scenarios.
+- Use reasoning.private for encrypted/opaque continuation scenarios.
+- Do not create new scenarios that use reasoning.summary.kind = "raw" or "encrypted".
+- Verify AgentUXArtifactTimelineItem carries artifact action correlationId; if missing, add the additive render-core plumbing before writing artifact-form-action.
 
-Use existing fixtures first:
-- fixtures/events/reasoning-policy.events.jsonl
-- fixtures/events/pause-assessment.events.jsonl
-- scripts/anthropic-pause-assessment-e2e.mjs output if available
+Acceptance:
+- Each ReasoningDisclosure kind has a distinct visual treatment, not just a fallback code label.
+- Ordinary streaming text segments show a trailing caret; unstable code segments keep the streaming treatment and hide stable-only actions.
+- reasoning-encrypted-only is omitted from ordinary view models, not rendered as an empty disclosure.
+- tool-approval-missing-corr disables approval buttons and shows a warning.
+- awaiting-then-resumed flips viewModel.status from awaiting_input back to running when the next non-heartbeat event arrives.
+- step-assessment-optional-warn leaves the run status unchanged; optional failed checks render as warnings.
+- Open the inspector at http://127.0.0.1:5182/ and cycle through every scenario with visual confirmation.
 
-Do not expand the protocol for AG-UI ACTIVITY_* or generic activity events during this goal.
-Record any gaps as inspector findings, then decide bridge/activity shape later.
+Do not:
+- Add a new backend.
+- Add fake LLM generation.
+- Add a full event editor, timeline scrubber, or rewind controls.
+- Touch openrouter-react for these fake controls.
+- Modify agent-thinking-chain-v1.
 ```
 
 ## Completed Milestones
@@ -549,7 +556,7 @@ The example-local tool registry and tool-result continuation still fit only as e
 
 ## M23 Plan — OpenRouter Reasoning + Field Coverage
 
-Status: M23 and the later M25 content-filter P2 item are implemented. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the Agent Run Inspector dogfood recommendation near the top of this file.
+Status: M23 and the later M25 content-filter P2 item are implemented. This section is kept as design history and as a checklist for deferred P2 items only. For the next active goal, use the Inspector offline playground recommendation near the top of this file.
 
 Codex consult session: `019e301c-b146-7b53-8369-b08ad119a0a6` (saved at `.context/codex-session-id`; resume with `/codex` if more questions come up).
 
@@ -684,4 +691,4 @@ Default: `display: "status"`. `kind: "raw"` payloads are hidden unless `display 
 
 ### Historical resume note
 
-M23, M24, M25, M26, M27, the reasoning/CoT policy refinement, and the Pause + Assessment protocol have been implemented and verified with `npm run check`. Do not resume by starting M23 P0 again; use the recommended Agent Run Inspector dogfood goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.
+M23, M24, M25, M26, M27, the reasoning/CoT policy refinement, the Pause + Assessment protocol, the Agent Run Inspector, and the AG-UI bridge spike have been implemented and verified with `npm run check`. Do not resume by starting M23 P0 again; use the recommended Inspector offline playground goal at the top of this file unless a future task explicitly targets one of the deferred P2 items above.
