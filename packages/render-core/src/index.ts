@@ -124,6 +124,8 @@ export type AgentUXReasoningTimelineItem = {
   id: string;
   label?: string;
   summary?: string;
+  summaryKind?: AgentUXReasoningState["summaryKind"];
+  providerRaw?: boolean;
   open: boolean;
   status: AgentUXReasoningState["status"];
   createdAt: number;
@@ -140,6 +142,7 @@ export type AgentUXToolTimelineItem = {
   open: boolean;
   approval?: {
     prompt?: string;
+    correlationId?: string;
     argsPreview?: unknown;
   };
   argsText?: string;
@@ -473,6 +476,8 @@ function toReasoningItem(
     id: reasoning.reasoningId,
     label: reasoning.label,
     summary: showSummary ? reasoning.summary : undefined,
+    summaryKind: reasoning.summaryKind,
+    providerRaw: reasoning.providerRaw,
     open,
     status: reasoning.status,
     createdAt: reasoning.startedAt,
@@ -546,6 +551,7 @@ function toToolItem(
   if (tool.status === "awaiting_approval") {
     item.approval = {
       prompt: tool.approvalPrompt,
+      correlationId: tool.approvalCorrelationId,
       argsPreview: tool.argsPreview,
     };
   }

@@ -167,6 +167,7 @@ export type AgentUXToolCallState = {
   argsText: string;
   args?: unknown;
   approvalPrompt?: string;
+  approvalCorrelationId?: string;
   argsPreview?: unknown;
   progress?: AgentUXToolCallProgressState;
   result?: unknown;
@@ -1074,6 +1075,7 @@ function upsertToolAwaitingApproval(
     ...existing,
     status: "awaiting_approval",
     approvalPrompt: event.payload.prompt,
+    approvalCorrelationId: event.payload.metadata?.correlationId ?? existing.approvalCorrelationId,
     argsPreview: event.payload.argsPreview,
     updatedAt: event.ts,
     ...visibilityProperty(mergeVisibility(existing.visibility, event.visibility)),

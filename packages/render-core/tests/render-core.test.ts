@@ -607,6 +607,7 @@ describe("Agent UX render-core view model", () => {
         toolCallId: "tool_approval",
         prompt: "Run command?",
         argsPreview: "npm test",
+        metadata: { correlationId: "corr_tool_approval" },
       }),
     ]);
     const resultState = replayAgentUXEvents([
@@ -640,7 +641,11 @@ describe("Agent UX render-core view model", () => {
       kind: "tool",
       id: "tool_approval",
       status: "awaiting_approval",
-      approval: { prompt: "Run command?", argsPreview: "npm test" },
+      approval: {
+        prompt: "Run command?",
+        correlationId: "corr_tool_approval",
+        argsPreview: "npm test",
+      },
       preview: "npm test",
     });
     expect(createAgentUXViewModel(resultState).timeline[0]).toMatchObject({

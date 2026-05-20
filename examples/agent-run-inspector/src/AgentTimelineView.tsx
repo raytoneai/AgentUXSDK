@@ -1,0 +1,571 @@
+import { type ReactNode, useState } from "react";
+
+import type { AgentUXAssessment } from "@agent-ux/protocol";
+import type {
+  AgentUXArtifactTimelineItem,
+  AgentUXErrorTimelineItem,
+  AgentUXMessageTimelineItem,
+  AgentUXReasoningTimelineItem,
+  AgentUXScopedTimelineNode,
+  AgentUXStepTimelineItem,
+  AgentUXTextSegment,
+  AgentUXTimelineItem,
+  AgentUXToolTimelineItem,
+  AgentUXViewModel,
+} from "@agent-ux/render-core";
+
+export type AgentUXToolApprovalRequest = {
+  toolCallId: string;
+  approved: boolean;
+  correlationId?: string;
+};
+
+export type AgentTimelineViewProps = {
+  viewModel: AgentUXViewModel;
+  scopedTimeline: AgentUXScopedTimelineNode[];
+  dangerousTools?: ReadonlySet<string>;
+  onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+};
+
+const defaultDangerousTools = new Set([
+  "filesystem.write",
+  "shell.exec",
+  "run_shell",
+  "write_file",
+]);
+
+export function AgentTimelineView({
+  viewModel,
+  scopedTimeline,
+  dangerousTools = defaultDangerousTools,
+  onToolApproval,
+}: AgentTimelineViewProps) {
+  return (
+    <section className="agent-console" aria-label="Agent timeline view">
+      <div className="agent-console-head">
+        <div>
+          <h2>{viewModel.title ?? "Agent run"}</h2>
+          <p>Render-core view model with motion-style timeline, scoped steps, approvals, and artifacts.</p>
+        </div>
+        <span className="run-pill" data-status={viewModel.status}>{viewModel.status}</span>
+      </div>
+
+      {viewModel.awaitingInput ? (
+        <AwaitingInputBanner viewModel={viewModel} />
+      ) : null}
+
+      {viewModel.assessment ? (
+        <AssessmentSummary assessment={viewModel.assessment} compact={false} />
+      ) : null}
+
+      <div className="agent-timeline">
+        {scopedTimeline.length === 0 ? (
+          <div className="empty-state">No timeline items</div>
+        ) : (
+          scopedTimeline.map((node) => (
+            <TimelineNode
+              key={`${node.item.kind}:${node.item.id}`}
+              node={node}
+              dangerousTools={dangerousTools}
+              onToolApproval={onToolApproval}
+            />
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function TimelineNode({
+  node,
+  dangerousTools,
+  onToolApproval,
+}: {
+  node: AgentUXScopedTimelineNode;
+  dangerousTools: ReadonlySet<string>;
+  onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+}) {
+  if (node.item.kind === "step") {
+    return (
+      <StepGroup
+        step={node.item}
+        childrenNodes={node.children}
+        dangerousTools={dangerousTools}
+        onToolApproval={onToolApproval}
+      />
+    );
+  }
+
+  return (
+    <TimelineItemView
+      item={node.item}
+      dangerousTools={dangerousTools}
+      onToolApproval={onToolApproval}
+    />
+  );
+}
+
+function TimelineItemView({
+  item,
+  dangerousTools,
+  onToolApproval,
+}: {
+  item: AgentUXTimelineItem;
+  dangerousTools: ReadonlySet<string>;
+  onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+}) {
+  switch (item.kind) {
+    case "message":
+      return <MessageEntry message={item} />;
+    case "reasoning":
+      return <ReasoningDisclosure reasoning={item} />;
+    case "step":
+      return (
+        <StepGroup
+          step={item}
+          childrenNodes={[]}
+          dangerousTools={dangerousTools}
+          onToolApproval={onToolApproval}
+        />
+      );
+    case "tool":
+      return (
+        <ToolEntry
+          tool={item}
+          dangerous={dangerousTools.has(item.name)}
+          onToolApproval={onToolApproval}
+        />
+      );
+    case "artifact":
+      return <ArtifactEntry artifact={item} />;
+    case "error":
+      return <ErrorEntry error={item} />;
+  }
+}
+
+function ReasoningDisclosure({ reasoning }: { reasoning: AgentUXReasoningTimelineItem }) {
+  const running = reasoning.status !== "done";
+  const kind = reasoning.summaryKind ?? (reasoning.providerRaw ? "debug_raw" : "status");
+  return (
+    <details className="agent-disclosure reasoning-card" data-kind={kind} open={reasoning.open}>
+      <summary>
+        <Chevron />
+        <StatusGlyph status={running ? "running" : "success"} />
+        <span className={running ? "thinking-shimmer" : undefined}>
+          {reasoning.label ?? "Reasoning"}
+        </span>
+        <code>{reasoningKindLabel(kind)}</code>
+      </summary>
+      {reasoning.summary ? (
+        <div className="agent-disclosure-body">
+          <p>{reasoning.summary}</p>
+        </div>
+      ) : null}
+    </details>
+  );
+}
+
+function StepGroup({
+  step,
+  childrenNodes,
+  dangerousTools,
+  onToolApproval,
+}: {
+  step: AgentUXStepTimelineItem;
+  childrenNodes: AgentUXScopedTimelineNode[];
+  dangerousTools: ReadonlySet<string>;
+  onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+}) {
+  const open = step.status === "running" || childrenNodes.length > 0 || Boolean(step.assessment);
+  return (
+    <details className="agent-disclosure step-group" open={open}>
+      <summary>
+        <Chevron />
+        <StatusGlyph status={step.status} />
+        <span>{step.label}</span>
+        <code>{step.scope?.kind ?? step.stepKind ?? "step"}</code>
+      </summary>
+      <div className="agent-disclosure-body step-group-body">
+        {step.summary ? <p>{step.summary}</p> : null}
+        {step.assessment ? <AssessmentSummary assessment={step.assessment} compact /> : null}
+        {childrenNodes.length > 0 ? (
+          <div className="nested-step-list">
+            {childrenNodes.map((child) => (
+              <TimelineNode
+                key={`${child.item.kind}:${child.item.id}`}
+                node={child}
+                dangerousTools={dangerousTools}
+                onToolApproval={onToolApproval}
+              />
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
+function ToolEntry({
+  tool,
+  dangerous,
+  onToolApproval,
+}: {
+  tool: AgentUXToolTimelineItem;
+  dangerous: boolean;
+  onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+}) {
+  if (tool.status === "awaiting_approval") {
+    return (
+      <ToolApprovalCard
+        tool={tool}
+        dangerous={dangerous}
+        onToolApproval={onToolApproval}
+      />
+    );
+  }
+
+  return (
+    <details className="agent-disclosure tool-row" open={tool.open}>
+      <summary>
+        <Chevron />
+        <StatusGlyph status={tool.status} />
+        <span>{toolVerb(tool)}</span>
+        <code>{tool.preview ?? tool.name}</code>
+      </summary>
+      <div className="agent-disclosure-body tool-details">
+        {tool.progress ? <ProgressBar progress={tool.progress} /> : null}
+        {tool.argsText || tool.args !== undefined ? (
+          <JsonPreview label="Args" value={tool.args ?? tool.argsText} />
+        ) : null}
+        {tool.result !== undefined ? <JsonPreview label="Result" value={tool.result} /> : null}
+      </div>
+    </details>
+  );
+}
+
+function ToolApprovalCard({
+  tool,
+  dangerous,
+  onToolApproval,
+}: {
+  tool: AgentUXToolTimelineItem;
+  dangerous: boolean;
+  onToolApproval: (request: AgentUXToolApprovalRequest) => void;
+}) {
+  const correlationId = tool.approval?.correlationId;
+  const disabled = !correlationId;
+  return (
+    <article className="approval-card" data-danger={dangerous || undefined}>
+      <header>
+        <span className="approval-icon"><AlertIcon /></span>
+        <div>
+          <strong>{dangerous ? "Confirm tool execution" : "Approve tool call"}</strong>
+          <p>{tool.approval?.prompt ?? `Allow ${tool.name}?`}</p>
+        </div>
+      </header>
+      <JsonPreview label="Args preview" value={tool.approval?.argsPreview ?? tool.preview ?? null} />
+      {!correlationId ? (
+        <p className="approval-warning">Missing approval correlationId; client event is disabled.</p>
+      ) : null}
+      <footer>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onToolApproval({
+            toolCallId: tool.id,
+            approved: false,
+            correlationId,
+          })}
+        >
+          Deny
+        </button>
+        <button
+          type="button"
+          className={dangerous ? "danger-action" : "primary-action"}
+          disabled={disabled}
+          onClick={() => onToolApproval({
+            toolCallId: tool.id,
+            approved: true,
+            correlationId,
+          })}
+        >
+          {dangerous ? "Confirm" : "Allow"}
+        </button>
+      </footer>
+    </article>
+  );
+}
+
+function MessageEntry({ message }: { message: AgentUXMessageTimelineItem }) {
+  return (
+    <article className="message-entry" data-streaming={message.streaming || undefined}>
+      <header>
+        <strong>{message.role}</strong>
+        <span>{message.streaming ? "streaming" : "stable"}</span>
+      </header>
+      <div className="message-segments">
+        {message.segments.map((segment, index) => {
+          const activeSegment = message.streaming && index === message.segments.length - 1;
+          return (
+            <MessageSegment
+              key={`${segment.kind}:${index}`}
+              segment={segment}
+              active={activeSegment}
+            />
+          );
+        })}
+      </div>
+    </article>
+  );
+}
+
+function MessageSegment({
+  segment,
+  active,
+}: {
+  segment: AgentUXTextSegment;
+  active: boolean;
+}) {
+  if (segment.kind === "text") {
+    return <p className="agent-message-text">{segment.text}{active ? <Caret /> : null}</p>;
+  }
+
+  return <CodeSegment segment={segment} />;
+}
+
+function CodeSegment({
+  segment,
+}: {
+  segment: Extract<AgentUXTextSegment, { kind: "code" }>;
+}) {
+  const [copied, setCopied] = useState(false);
+  const loading = !segment.stable;
+
+  async function copyCode() {
+    await navigator.clipboard.writeText(segment.text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  }
+
+  return (
+    <div className="code-segment" data-loading={loading || undefined}>
+      <div className="code-chrome">
+        <span>{(segment.language ?? "text").toUpperCase()}</span>
+        {loading ? <strong className="thinking-shimmer">STREAMING</strong> : null}
+        {segment.stable ? (
+          <button type="button" onClick={() => void copyCode()}>
+            {copied ? "Copied" : "Copy"}
+          </button>
+        ) : null}
+      </div>
+      <pre className="scrollbar-soft"><code>{segment.text}</code>{loading ? <Caret /> : null}</pre>
+    </div>
+  );
+}
+
+function ArtifactEntry({ artifact }: { artifact: AgentUXArtifactTimelineItem }) {
+  return (
+    <article className="artifact-entry">
+      <header>
+        <strong>{artifact.title ?? artifact.id}</strong>
+        <span>{artifact.status}</span>
+      </header>
+      <p>{artifact.artifactKind}{artifact.uri ? ` - ${artifact.uri}` : ""}</p>
+      {artifact.content ? <pre className="artifact-content scrollbar-soft">{artifact.content}</pre> : null}
+    </article>
+  );
+}
+
+function ErrorEntry({ error }: { error: AgentUXErrorTimelineItem }) {
+  return (
+    <article className="error-entry">
+      <header>
+        <strong>{error.code}</strong>
+        <span>{error.retryable ? "retryable" : "final"}</span>
+      </header>
+      <p>{error.message}</p>
+    </article>
+  );
+}
+
+function AwaitingInputBanner({ viewModel }: { viewModel: AgentUXViewModel }) {
+  const awaiting = viewModel.awaitingInput;
+  if (!awaiting) {
+    return null;
+  }
+
+  return (
+    <section className="awaiting-banner" data-reason={awaiting.reason}>
+      <div>
+        <strong>{awaitingTitle(awaiting.reason)}</strong>
+        <p>{awaiting.message ?? awaiting.resume?.prompt ?? "The run is waiting for external input."}</p>
+      </div>
+      <button type="button" disabled={!awaiting.resume?.allowed}>
+        {awaiting.resume?.allowed ? "Continue" : "Blocked"}
+      </button>
+    </section>
+  );
+}
+
+export function AssessmentSummary({
+  assessment,
+  compact,
+}: {
+  assessment: AgentUXAssessment;
+  compact: boolean;
+}) {
+  return (
+    <section className="assessment-summary" data-compact={compact || undefined}>
+      <header>
+        <strong>{assessment.outcome}</strong>
+        <p>{assessment.summary}</p>
+      </header>
+      {assessment.checks?.length ? (
+        <ul>
+          {assessment.checks.map((check) => (
+            <li key={check.key} data-passed={check.passed} data-required={check.required}>
+              <span>{check.label}</span>
+              <strong>{check.passed ? "pass" : check.required ? "required fail" : "warning"}</strong>
+              {check.detail ? <em>{check.detail}</em> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function ProgressBar({
+  progress,
+}: {
+  progress: NonNullable<AgentUXToolTimelineItem["progress"]>;
+}) {
+  const pct = typeof progress.current === "number" && typeof progress.total === "number" && progress.total > 0
+    ? Math.min(100, Math.round((progress.current / progress.total) * 100))
+    : undefined;
+  return (
+    <div className="progress-preview">
+      <div>
+        <span>{progress.label}</span>
+        {pct !== undefined ? <strong>{pct}%</strong> : null}
+      </div>
+      <i style={{ width: `${pct ?? 34}%` }} />
+    </div>
+  );
+}
+
+function JsonPreview({ label, value }: { label: string; value: unknown }) {
+  return (
+    <div className="json-preview">
+      <span>{label}</span>
+      <pre className="scrollbar-soft">{formatPreview(value)}</pre>
+    </div>
+  );
+}
+
+function StatusGlyph({ status }: { status: string }) {
+  if (status === "success" || status === "finished" || status === "done") {
+    return <span className="status-glyph success"><CheckIcon /></span>;
+  }
+  if (status === "error") {
+    return <span className="status-glyph error"><CrossIcon /></span>;
+  }
+  if (status === "cancelled") {
+    return <span className="status-glyph muted">-</span>;
+  }
+  return <span className="status-glyph running" />;
+}
+
+function Chevron() {
+  return (
+    <svg className="chevron" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 5l7 7-7 7" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 13l4 4L19 7" />
+    </svg>
+  );
+}
+
+function CrossIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 18L18 6M6 6l12 12" />
+    </svg>
+  );
+}
+
+function AlertIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 4l9 16H3L12 4z" />
+      <path d="M12 9v4M12 17h.01" />
+    </svg>
+  );
+}
+
+function Caret() {
+  return <span className="stream-caret" aria-hidden="true" />;
+}
+
+function toolVerb(tool: AgentUXToolTimelineItem): string {
+  const running = tool.status === "running" || tool.status === "args_streaming" || tool.status === "created";
+  if (tool.name.includes("search")) {
+    return running ? "Searching" : "Searched";
+  }
+  if (tool.name.includes("read")) {
+    return running ? "Reading" : "Read";
+  }
+  if (tool.name.includes("write")) {
+    return running ? "Writing" : "Wrote";
+  }
+  return running ? `Calling ${tool.name}` : `Called ${tool.name}`;
+}
+
+function awaitingTitle(reason: NonNullable<AgentUXViewModel["awaitingInput"]>["reason"]): string {
+  switch (reason) {
+    case "verification_failed":
+      return "Verification needs a decision";
+    case "max_iterations":
+      return "Iteration limit reached";
+    case "stuck":
+      return "Agent appears stuck";
+    case "external":
+      return "Waiting on external input";
+  }
+}
+
+function reasoningKindLabel(
+  kind: NonNullable<AgentUXReasoningTimelineItem["summaryKind"]> | "status",
+): string {
+  switch (kind) {
+    case "summary":
+      return "summary";
+    case "thinking":
+      return "thinking";
+    case "raw":
+      return "raw";
+    case "debug_raw":
+      return "debug";
+    case "encrypted":
+      return "opaque";
+    case "status":
+      return "status";
+  }
+}
+
+function formatPreview(value: unknown): ReactNode {
+  if (typeof value === "string") {
+    return value;
+  }
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}

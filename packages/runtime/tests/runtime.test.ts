@@ -218,6 +218,29 @@ describe("Agent UX runtime reducer behavior", () => {
     });
   });
 
+  it("preserves tool approval correlation metadata for client responses", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.toolCallStarted(meta(2), {
+        toolCallId: "tool_approval",
+        name: "shell",
+      }),
+      agentUXEventBuilders.toolCallAwaitingApproval(meta(3), {
+        toolCallId: "tool_approval",
+        prompt: "Run command?",
+        argsPreview: "npm test",
+        metadata: { correlationId: "corr_tool_approval" },
+      }),
+    ]);
+
+    expect(state.runs.run_inline?.tools.tool_approval).toMatchObject({
+      status: "awaiting_approval",
+      approvalPrompt: "Run command?",
+      approvalCorrelationId: "corr_tool_approval",
+      argsPreview: "npm test",
+    });
+  });
+
   it("treats run.awaiting_input as resumable and resumes on the next non-heartbeat event", () => {
     const pausedState = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), {}),
