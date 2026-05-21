@@ -114,6 +114,20 @@
 
 影响：看到 LangChain 的 `messages/tools/lifecycle/values/updates/custom` stream channel 时，应先做 canonical protocol 审计。若发现缺口，补通用 `AgentUXEvent` 语义或字段；不要新增 `langchain.*` 事件族。即使仓库存在历史 `adapters-langchain` 占位包，也不要把它当成下一阶段目标；本 SDK 不做 LangChain/LangGraph runtime adapter。
 
+## Decision 15: 默认 UI 是可选 starter，不是核心协议
+
+结论：SDK 可以提供一套还不错的默认 Agent chat UI，但它必须作为 example / optional wrapper / renderer starter 存在，不能把核心 SDK 重新拉回组件库路线。
+
+原因：本项目的主要价值仍然是 provider-neutral event protocol、transport、deterministic runtime 和 render-core view model。但用户需要一个足够好的默认 UI 来测试 UX，也可能直接复制后改字号、图标和文案。如果默认 UI 太像调试台，会削弱 SDK 的真实使用价值；如果默认 UI 反向污染 protocol，则会破坏 framework-agnostic。
+
+影响：
+
+- 左侧 primary surface 应设计成 ChatGPT-like AI chat：header、scrollable messages、bounded composer。
+- 右侧 observability 保留给 events/state/view model/transport，不和主聊天体验混在一起。
+- reasoning/tool/artifact/error 的视觉形态从 view model 派生，不新增纯视觉 protocol 字段。
+- composer autosize、button press、card expand、status pulse、thinking shimmer 等都属于 UI 层策略。
+- 默认 UI 可以借鉴产品体系视觉 token，但核心包不依赖 Tailwind、Motion、React 或具体图标库。
+
 ## 修改决策的流程
 
 如果要推翻以上决策，必须先回答：

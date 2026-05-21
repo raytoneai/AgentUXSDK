@@ -231,6 +231,47 @@ Wrapper 不应该做：
 - reducer 逻辑。
 - tool args 聚合。
 
+## Optional chat UI policy
+
+核心 SDK 仍然不是组件库，但 examples 和可选 wrapper 可以提供一套可复制的默认 Agent chat UI。它的定位是 starter UI：产品方可以直接拿去改字号、图标、文案和 token，而不需要重新理解 protocol/runtime。
+
+默认 chat UI 应按三段式组织：
+
+```txt
+ChatShell
+  Header
+    title
+    run status
+    compact provider/model controls
+  MessageViewport
+    user messages
+    assistant messages
+    reasoning cards
+    tool call cards
+    artifact cards
+  Composer
+    autosizing prompt input
+    run controls
+    optional demo toggles
+```
+
+左侧主界面是用户体验测试面，不是事件调试台。它应该像常用 AI 聊天产品一样稳定：
+
+- message viewport 独立滚动，不能被 textarea 撑高。
+- composer 固定在底部，textarea 默认 48-56px，高度上限约 160px，超出后内部滚动。
+- 提交后 prompt 进入用户消息气泡，输入框清空。
+- provider/model/endpoint 等低频配置应收敛到 compact toolbar、settings row 或右侧 observability，不长期占据主聊天空间。
+- stream pipeline、endpoint reference、raw state、raw events 属于 observability 面板，不属于主聊天流。
+
+默认 UI 视觉语言：
+
+- 色彩使用稳定产品 token，例如 navy / gold / paper / canvas / surface / semantic status colors。
+- 高频区域保持安静，不做持续扫光或大面积循环动画。
+- 允许的动效：button press feedback、streaming caret、轻量 status pulse、reasoning/tool 展开收起、copy/approval 状态切换。
+- 所有动效必须支持 `prefers-reduced-motion`。
+
+这套 UI 不应改变 SDK 数据结构。reasoning、tool、artifact、error 都从 render-core view model 映射到视觉 primitive；纯视觉状态不能反向进入 protocol event。
+
 ## Accessibility
 
 至少保证：

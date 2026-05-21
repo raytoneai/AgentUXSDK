@@ -73,6 +73,8 @@ let lastSeq: number | undefined;
 let running = false;
 let localRunStatusOverride: string | undefined;
 let submittedPrompt: string | undefined;
+const smoothedMessageText = new Map<string, string>();
+let smoothingFrame: number | undefined;
 
 runtime.subscribe(render);
 providerSelect.addEventListener("change", () => {
@@ -278,9 +280,9 @@ function renderChat(viewModel: AgentUXViewModel): void {
     if (item.kind === "message") {
       nodes.push(renderAssistantMessage(item));
     } else if (item.kind === "reasoning") {
-      nodes.push(statusBubble("reasoning", `${item.status}: ${item.summary ?? item.label ?? "Reasoning"}`));
+      nodes.push(renderReasoningCard(item));
     } else if (item.kind === "tool") {
-      nodes.push(statusBubble("tool", `${item.title}: ${item.status}${item.preview ? ` - ${item.preview}` : ""}`));
+      nodes.push(renderToolCard(item));
     } else if (item.kind === "artifact") {
       nodes.push(statusBubble("artifact", `${item.title ?? item.id}: ${item.status}`));
     } else if (item.kind === "error") {
@@ -304,18 +306,15 @@ function renderAssistantMessage(item: Extract<AgentUXTimelineItem, { kind: "mess
   const bubble = chatBubble("assistant", "", item.streaming ? "Assistant streaming" : "Assistant");
   const body = document.createElement("div");
   body.className = "bubble-body";
+  const smoothPlainText = item.segments.every((segment) => segment.kind === "text") && item.segments.length <= 1;
+  const visibleText = smoothPlainText ? smoothedTextForMessage(item) : item.text;
 
   for (const segment of item.segments) {
     if (segment.kind === "code") {
-      const pre = document.createElement("pre");
-      pre.className = segment.stable ? "code stable" : "code streaming";
-      const code = document.createElement("code");
-      code.textContent = segment.text;
-      pre.append(code);
-      body.append(pre);
+      body.append(codeBlock(segment.text, segment.language, segment.stable, item.streaming));
     } else {
       const paragraph = document.createElement("p");
-      paragraph.textContent = segment.text || item.text;
+      paragraph.textContent = item.streaming && smoothPlainText ? visibleText : segment.text || item.text;
       body.append(paragraph);
     }
   }
@@ -328,6 +327,76 @@ function renderAssistantMessage(item: Extract<AgentUXTimelineItem, { kind: "mess
 
   bubble.append(body);
   return bubble;
+}
+
+function smoothedTextForMessage(item: Extract<AgentUXTimelineItem, { kind: "message" }>): string {
+  if (!item.streaming) {
+    smoothedMessageText.set(item.id, item.text);
+    return item.text;
+  }
+
+  const current = smoothedMessageText.get(item.id) ?? "";
+  if (current.length < item.text.length && smoothingFrame === undefined) {
+    smoothingFrame = window.requestAnimationFrame(() => {
+      smoothingFrame = undefined;
+      const state = runtime.getState();
+      const run = state.activeRunId ? state.runs[state.activeRunId] : undefined;
+      for (const message of Object.values(run?.messages ?? {})) {
+        const currentText = smoothedMessageText.get(message.messageId) ?? "";
+        if (message.status === "streaming" && currentText.length < message.text.length) {
+          const diff = message.text.length - currentText.length;
+          const step = diff > 400 ? 6 : diff > 100 ? 2 : 1;
+          smoothedMessageText.set(message.messageId, message.text.slice(0, currentText.length + step));
+        }
+      }
+      render();
+    });
+  }
+
+  return current;
+}
+
+function codeBlock(text: string, language: string | undefined, stable: boolean, streaming: boolean): HTMLElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "agent-code-block";
+
+  const chrome = document.createElement("div");
+  chrome.className = "code-chrome";
+
+  const title = document.createElement("div");
+  title.className = "code-title";
+  title.append(codeDot(), codeDot(), codeDot());
+
+  const lang = document.createElement("span");
+  lang.className = "code-language";
+  lang.textContent = (language ?? "text").toUpperCase();
+  title.append(lang);
+  chrome.append(title);
+
+  if (streaming && !stable) {
+    const badge = document.createElement("span");
+    badge.className = "streaming-badge";
+    badge.textContent = "STREAMING";
+    chrome.append(badge);
+  }
+
+  const pre = document.createElement("pre");
+  pre.className = segmentClass(stable);
+  const code = document.createElement("code");
+  code.textContent = text;
+  pre.append(code);
+  wrapper.append(chrome, pre);
+  return wrapper;
+}
+
+function segmentClass(stable: boolean): string {
+  return stable ? "code stable" : "code streaming";
+}
+
+function codeDot(): HTMLElement {
+  const node = document.createElement("span");
+  node.className = "code-dot";
+  return node;
 }
 
 function chatBubble(role: "user" | "assistant", text: string, label: string): HTMLElement {
@@ -355,6 +424,131 @@ function statusBubble(kind: "reasoning" | "tool" | "artifact" | "error", text: s
   return node;
 }
 
+function renderReasoningCard(item: Extract<AgentUXTimelineItem, { kind: "reasoning" }>): HTMLElement {
+  const card = document.createElement("details");
+  card.className = "agent-think-card";
+  card.open = item.open || item.status !== "done";
+
+  const summary = document.createElement("summary");
+  if (item.status !== "done") {
+    summary.className = "thinking-shimmer";
+  }
+  summary.append(statusDot(reasoningTone(item.status)), itemTitle(item.summary ?? item.label ?? "Reasoning"));
+
+  const body = document.createElement("div");
+  body.className = "think-body";
+  body.textContent = item.summary ?? "Public reasoning status only. Raw chain-of-thought is not rendered.";
+
+  card.append(summary, body);
+  return card;
+}
+
+function renderToolCard(item: Extract<AgentUXTimelineItem, { kind: "tool" }>): HTMLElement {
+  const card = document.createElement("details");
+  card.className = `tool-call-card ${toolTone(item.status)}`;
+  card.open = item.open || item.status === "awaiting_approval" || item.status === "running";
+
+  const summary = document.createElement("summary");
+  summary.append(statusDot(toolTone(item.status)), toolIcon(item.name), itemTitle(item.title));
+
+  const meta = document.createElement("span");
+  meta.className = "tool-meta";
+  meta.textContent = item.preview ?? item.status;
+  summary.append(meta);
+
+  if (item.status === "awaiting_approval") {
+    const badge = document.createElement("span");
+    badge.className = "approval-badge";
+    badge.textContent = "Awaiting approval";
+    summary.append(badge);
+  }
+
+  const body = document.createElement("div");
+  body.className = "tool-body";
+
+  if (item.approval?.prompt) {
+    const question = document.createElement("div");
+    question.className = "approval-question";
+    question.textContent = item.approval.prompt;
+    body.append(question);
+  }
+  if (item.args !== undefined || item.argsText !== undefined) {
+    body.append(detailBlock("ARGS", item.args ?? item.argsText));
+  }
+  if (item.result !== undefined) {
+    body.append(detailBlock("RESULT", item.result));
+  }
+  if (item.progress) {
+    const progress = document.createElement("div");
+    progress.className = "tool-progress";
+    const fill = document.createElement("span");
+    const current = item.progress.current ?? 0;
+    const total = item.progress.total && item.progress.total > 0 ? item.progress.total : 100;
+    fill.style.width = `${Math.min(100, Math.round((current / total) * 100))}%`;
+    progress.append(fill);
+    body.append(progress);
+  }
+  if (!body.hasChildNodes()) {
+    body.textContent = item.status;
+  }
+
+  card.append(summary, body);
+  return card;
+}
+
+function detailBlock(label: string, value: unknown): HTMLElement {
+  const block = document.createElement("div");
+  block.className = "detail-block";
+
+  const title = document.createElement("div");
+  title.className = "detail-label";
+  title.textContent = label;
+
+  const pre = document.createElement("pre");
+  pre.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+
+  block.append(title, pre);
+  return block;
+}
+
+function statusDot(tone: string): HTMLElement {
+  const dot = document.createElement("span");
+  dot.className = `agent-status-dot ${tone}`;
+  return dot;
+}
+
+function itemTitle(text: string): HTMLElement {
+  const node = document.createElement("span");
+  node.className = "item-title";
+  node.textContent = text;
+  return node;
+}
+
+function reasoningTone(status: string): string {
+  return status === "done" ? "success" : status === "error" ? "danger" : "active";
+}
+
+function toolTone(status: string): string {
+  if (status === "error") return "danger";
+  if (status === "awaiting_approval") return "warning";
+  if (status === "success") return "success";
+  return "active";
+}
+
+function toolIcon(name: string): HTMLElement {
+  const icon = document.createElement("span");
+  icon.className = "tool-icon";
+  const normalized = name.toLowerCase();
+  icon.textContent = /web|http|fetch|browse|url/.test(normalized)
+    ? "web"
+    : /file|read|write|edit|patch/.test(normalized)
+      ? "file"
+      : /shell|exec|bash|cmd|terminal/.test(normalized)
+        ? "sh"
+        : "tool";
+  return icon;
+}
+
 function renderEvents(): void {
   if (events.length === 0) {
     eventStream.className = "event-stream empty-state";
@@ -364,10 +558,11 @@ function renderEvents(): void {
 
   eventStream.className = "event-stream";
   eventStream.replaceChildren(...events.map((event) => {
-    const row = document.createElement("button");
-    row.type = "button";
+    const row = document.createElement("details");
     row.className = "event-row";
     row.dataset.eventType = event.type;
+
+    const summary = document.createElement("summary");
 
     const seq = document.createElement("span");
     seq.className = "event-seq";
@@ -380,7 +575,12 @@ function renderEvents(): void {
     payload.className = "event-payload";
     payload.textContent = eventSummary(event);
 
-    row.append(seq, type, payload);
+    const detail = document.createElement("pre");
+    detail.className = "event-detail";
+    detail.textContent = stableJSONStringify(event);
+
+    summary.append(seq, type, payload);
+    row.append(summary, detail);
     return row;
   }));
 }

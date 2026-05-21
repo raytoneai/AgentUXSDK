@@ -26,7 +26,17 @@ Open the URL printed by Vite. The default model is `deepseek/deepseek-v4-flash`.
 
 `OPENROUTER_API_KEY` is read only by the local server middleware. Browser code never calls OpenRouter directly and never receives the key.
 
-The original page is available at `/`. A second debug-focused UI is available at `/uiux-test.html`. It keeps the left side as a plain chat surface and uses the right side for canonical event, runtime state, render view model, transport, and endpoint inspection. It can run against OpenRouter or a local LM Studio OpenAI-compatible endpoint, defaulting to `http://127.0.0.1:1234/v1/chat/completions`.
+The original page is available at `/`. A second UI/UX workbench is available at `/uiux-test.html`. It is evolving into the default reusable Agent chat surface for the SDK: the left side is the primary user-facing chat test UI, while the right side stays focused on canonical event, runtime state, render view model, transport, endpoint, and pipeline inspection. It can run against OpenRouter or a local LM Studio OpenAI-compatible endpoint, defaulting to `http://127.0.0.1:1234/v1/chat/completions`.
+
+The workbench UI intentionally keeps SDK data boundaries intact. Reasoning cards, tool call cards, code block chrome, event expansion, visual smoothing, and motion tokens are derived from render-core/runtime state in the example UI layer. They do not add protocol fields or change reducer state shape.
+
+Current UI direction:
+
+- Left side should feel like a common AI chat interface: fixed header, independently scrollable messages, and a bounded bottom composer.
+- The composer should autosize only up to a small maximum height and then scroll internally.
+- Submitting a prompt should move it into a user message bubble and clear the input.
+- Reasoning/tool/artifact/error should render as reusable visual primitives suitable for a starter SDK UI.
+- Right-side observability remains available for SDK debugging and event replay inspection.
 
 Enable `Demo tool` in the UI to send a forced OpenRouter function tool call. The local adapter maps the provider `tool_calls` stream into canonical `tool.call.*` events and stops at `tool.call.awaiting_approval`. The Tools panel can then send `tool.call.approval.submitted` to the local `/api/client-events` endpoint; the server executes the built-in demo lookup tool, publishes correlated `tool.call.running/result/finished` events, sends the result back to OpenRouter, and streams the final assistant answer before finishing the run. If a model rejects `tool_choice`, switch to an OpenRouter model with tool-call support.
 

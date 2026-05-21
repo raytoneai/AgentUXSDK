@@ -2,6 +2,76 @@
 
 This handover is intentionally short. Version history and milestone details live in [Changelog.md](./Changelog.md).
 
+## Current UI/UX Workbench Handoff
+
+The latest work focused on `examples/openrouter-webui/uiux-test.html`. The goal is to turn the left side from a debug form into a reusable Agent chat surface while keeping the right side as SDK observability.
+
+Completed in the current branch:
+
+- `examples/openrouter-webui/src/uiux-test.ts`
+  - renders assistant text with UI-only visual smoothing for simple streaming text;
+  - renders public reasoning as a collapsible card;
+  - renders tool calls as lifecycle cards with status dots, args/result detail blocks, progress, and approval emphasis;
+  - renders code segments with a lightweight chrome bar;
+  - changes canonical event rows from inert buttons to expandable event details with full JSON.
+- `examples/openrouter-webui/src/app.css`
+  - adds product-system visual tokens inspired by the uploaded example package: navy, gold, paper/canvas/surface, semantic status colors;
+  - adds restrained interaction motion: button press feedback, status pulse, thinking shimmer, caret blink, reduced-motion fallback;
+  - removes the previous infinite stream-chip scan animation.
+- Docs now record the UI direction in `docs/05_RENDERING_UX_POLICY.md`, `docs/09_DESIGN_DECISIONS.md`, and `examples/openrouter-webui/README.md`.
+
+Important boundary: no SDK protocol, runtime, reducer, adapter, transport, or render-core data structures were changed. The current implementation is example UI/rendering only.
+
+Verification run after the UI/doc updates:
+
+```sh
+cd examples/openrouter-webui
+npm run typecheck
+npm run test
+```
+
+Both passed. The example test suite reported 36 passing tests.
+
+User feedback to address next:
+
+- The current `uiux-test.html` left side still behaves too much like a debug form.
+- The textarea/composer can grow too tall and should be redesigned as a bounded ChatGPT-like composer.
+- The left side should become the primary reusable AI chat UI for testing SDK UX.
+- The right side should remain observability: Events, State, ViewModel, Transport, pipeline, endpoint details.
+
+Recommended next implementation steps:
+
+1. Fix composer growth first.
+   - Keep the composer pinned at the bottom of the chat shell.
+   - Make the textarea autosize only up to about `160px`.
+   - Set `overflow-y: auto` after that.
+   - Submit should move the text into a user bubble and clear the textarea.
+2. Convert the left column into a three-row chat shell.
+   - Header: fixed content height.
+   - Messages: `min-height: 0; overflow-y: auto`.
+   - Composer: fixed/sticky bottom area.
+   - Avoid the whole page growing because of prompt text.
+3. Move low-frequency controls out of the main chat flow.
+   - Provider/model can stay compact in the header or move behind a settings/details row.
+   - LM Studio base URL should not dominate the main chat surface.
+   - Stream pipeline explanation belongs on the right, not above messages.
+4. Improve right-side observability density.
+   - Group repeated `text.delta` rows by type/count by default.
+   - Keep raw events available behind expansion.
+   - Do not let the event list visually compete with the chat output.
+5. Preserve the data boundary.
+   - Do not add protocol fields for purely visual concerns.
+   - Do not change runtime state shape for composer layout.
+   - Keep visual smoothing as UI-layer behavior unless changing `@agent-ux/runtime` is explicitly requested.
+
+Design rules to keep:
+
+- High-frequency UI must be quiet. No continuous scan/glow animations.
+- Use motion for feedback and spatial continuity only: press feedback, collapsible cards, caret, subtle status pulse.
+- Reasoning defaults to public status/summary only. Never show raw chain-of-thought in the normal chat surface.
+- Tool calls should be readable by end users first and expandable for developers second.
+- The optional UI should be good enough to ship as a starter SDK UI while remaining editable for typography, icons, and copy.
+
 ## Clear-Start Status
 
 Use this section first after clearing context.
