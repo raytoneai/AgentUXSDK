@@ -53,6 +53,7 @@ const runStatus = byId<HTMLElement>("run-status");
 const lastSeqNode = byId<HTMLElement>("last-seq");
 const runIdNode = byId<HTMLElement>("run-id");
 const diagnosticSummary = byId<HTMLElement>("diagnostic-summary");
+const debugContext = byId<HTMLElement>("debug-context");
 const endpointList = byId<HTMLElement>("endpoint-list");
 const errorArea = byId<HTMLElement>("error-area");
 const chatTranscript = byId<HTMLElement>("chat-transcript");
@@ -73,10 +74,15 @@ let lastSeq: number | undefined;
 let running = false;
 let localRunStatusOverride: string | undefined;
 let submittedPrompt: string | undefined;
+let submittedProvider: ProviderId | undefined;
+let submittedModel: string | undefined;
+let submittedModelLabel: string | undefined;
 const smoothedMessageText = new Map<string, string>();
 let smoothingFrame: number | undefined;
+const maxComposerHeight = 160;
 
 runtime.subscribe(render);
+promptInput.addEventListener("input", autosizeComposer);
 providerSelect.addEventListener("change", () => {
   applyProviderMode();
   void loadModelOptions();
@@ -109,6 +115,7 @@ resumeButton.addEventListener("click", () => {
 });
 
 applyProviderMode();
+autosizeComposer();
 void loadModelOptions();
 render();
 
@@ -127,6 +134,16 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     currentRunId = undefined;
     lastSeq = undefined;
     submittedPrompt = promptInput.value.trim();
+    submittedProvider = selectedProvider();
+    submittedModel = modelSelect.value;
+    submittedModelLabel = modelSelect.selectedOptions[0]?.textContent ?? submittedModel;
+    promptInput.value = "";
+    autosizeComposer();
+  }
+
+  if (!options.resume && !submittedPrompt) {
+    render();
+    return;
   }
 
   running = true;
@@ -144,7 +161,7 @@ async function startRun(options: { resume: boolean }): Promise<void> {
       transportError = undefined;
       currentRunId = event.runId;
       lastSeq = event.seq;
-      events = [...events, event].slice(-160);
+      events = [...events, event].slice(-500);
       runtime.dispatch(event);
     },
     onConnectionChange(nextConnection) {
@@ -221,7 +238,7 @@ function render(): void {
   const viewModel = createAgentUXViewModel(runtime.getState(), {
     policy: {
       reasoning: { show: "summary" },
-      error: { showDeveloperMessage: true, showRawError: false },
+      error: { showDeveloperMessage: false, showRawError: false },
     },
   });
 
@@ -239,11 +256,17 @@ function render(): void {
   renderEvents();
   renderStreamRail(viewModel);
   renderDiagnostic(viewModel);
+  renderDebugContext(viewModel);
   renderEndpointReference();
   stateLog.textContent = stableJSONStringify(runtime.getState());
   viewModelLog.textContent = stableJSONStringify(viewModel);
   transportLog.textContent = stableJSONStringify({
-    provider: selectedProvider(),
+    provider: submittedProvider ?? selectedProvider(),
+    selectedProvider: selectedProvider(),
+    model: submittedModel ?? modelSelect.value,
+    selectedModel: modelSelect.value,
+    modelLabel: submittedModelLabel ?? modelSelect.selectedOptions[0]?.textContent,
+    prompt: submittedPrompt,
     connection,
     transportError,
     currentRunId,
@@ -252,6 +275,65 @@ function render(): void {
       ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
       : "https://openrouter.ai/api/v1/chat/completions",
   });
+}
+
+function renderDebugContext(viewModel: AgentUXViewModel): void {
+  const requestedModel = submittedModel ?? modelSelect.value;
+  const providerModel = providerReportedModel();
+  const resolvedAlias = providerModel !== undefined && isResolvedModelAlias(requestedModel, providerModel);
+  const mismatch = providerModel !== undefined && providerModel !== requestedModel && !resolvedAlias;
+  debugContext.dataset.state = mismatch ? "warning" : resolvedAlias ? "resolved" : "idle";
+
+  const rows = [
+    ["Prompt", submittedPrompt ?? "-"],
+    ["Requested model", requestedModel || "-"],
+    ["Provider model", providerModel ?? "-"],
+    ["Run id", currentRunId ?? viewModel.runId ?? "-"],
+    ["Events", events.length === 0 ? "0" : `${events.length} retained / seq ${lastSeq ?? "-"}`],
+  ];
+
+  const heading = document.createElement("div");
+  heading.className = "debug-context-heading";
+  heading.textContent = mismatch
+    ? "Run context: model mismatch"
+    : resolvedAlias
+      ? "Run context: resolved model"
+      : "Run context";
+
+  const list = document.createElement("dl");
+  for (const [label, value] of rows) {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    detail.textContent = value;
+    list.append(term, detail);
+  }
+
+  debugContext.replaceChildren(heading, list);
+}
+
+function providerReportedModel(): string | undefined {
+  for (const event of events.slice().reverse()) {
+    if (event.type !== "run.finished" && event.type !== "run.started" && event.type !== "run.error") {
+      continue;
+    }
+    const metadata = "metadata" in event.payload ? event.payload.metadata : undefined;
+    if (!isRecord(metadata)) {
+      continue;
+    }
+    const provider = metadata.provider;
+    if (!isRecord(provider)) {
+      continue;
+    }
+    if (typeof provider.model === "string") {
+      return provider.model;
+    }
+  }
+  return undefined;
+}
+
+function isResolvedModelAlias(requestedModel: string, providerModel: string): boolean {
+  return providerModel === requestedModel || providerModel.startsWith(`${requestedModel}-`);
 }
 
 function renderErrors(viewModel: AgentUXViewModel): void {
@@ -286,8 +368,14 @@ function renderChat(viewModel: AgentUXViewModel): void {
     } else if (item.kind === "artifact") {
       nodes.push(statusBubble("artifact", `${item.title ?? item.id}: ${item.status}`));
     } else if (item.kind === "error") {
-      nodes.push(statusBubble("error", `${item.code}: ${item.message}`));
+      nodes.push(renderErrorMessage(item));
     }
+  }
+
+  if (localError && viewModel.errors.length === 0) {
+    nodes.push(chatBubble("error", localError, "Error"));
+  } else if (transportError && viewModel.errors.length === 0) {
+    nodes.push(chatBubble("error", `${transportError.code}: ${transportError.message}`, "Error"));
   }
 
   if (nodes.length === 0) {
@@ -399,7 +487,7 @@ function codeDot(): HTMLElement {
   return node;
 }
 
-function chatBubble(role: "user" | "assistant", text: string, label: string): HTMLElement {
+function chatBubble(role: "user" | "assistant" | "error", text: string, label: string): HTMLElement {
   const article = document.createElement("article");
   article.className = `chat-bubble ${role}`;
 
@@ -415,6 +503,14 @@ function chatBubble(role: "user" | "assistant", text: string, label: string): HT
   }
 
   return article;
+}
+
+function renderErrorMessage(item: Extract<AgentUXTimelineItem, { kind: "error" }>): HTMLElement {
+  const message = item.code === "429"
+    ? "The selected provider is rate limited right now. Try again shortly, choose another model, or configure your own OpenRouter key."
+    : item.message;
+
+  return chatBubble("error", message, "Error");
 }
 
 function statusBubble(kind: "reasoning" | "tool" | "artifact" | "error", text: string): HTMLElement {
@@ -557,32 +653,79 @@ function renderEvents(): void {
   }
 
   eventStream.className = "event-stream";
-  eventStream.replaceChildren(...events.map((event) => {
+  eventStream.replaceChildren(...groupEvents(events).map((group) => {
     const row = document.createElement("details");
-    row.className = "event-row";
-    row.dataset.eventType = event.type;
+    row.className = `event-row${group.events.length > 1 ? " event-group" : ""}`;
+    row.dataset.eventType = group.type;
 
     const summary = document.createElement("summary");
 
     const seq = document.createElement("span");
     seq.className = "event-seq";
-    seq.textContent = `#${event.seq}`;
+    seq.textContent = group.events.length > 1
+      ? `#${group.events[0]?.seq}-#${group.events.at(-1)?.seq}`
+      : `#${group.events[0]?.seq}`;
 
     const type = document.createElement("strong");
-    type.textContent = event.type;
+    type.textContent = group.type;
 
     const payload = document.createElement("span");
     payload.className = "event-payload";
-    payload.textContent = eventSummary(event);
+    payload.textContent = groupSummary(group);
 
     const detail = document.createElement("pre");
     detail.className = "event-detail";
-    detail.textContent = stableJSONStringify(event);
+    detail.textContent = stableJSONStringify(group.events.length === 1 ? group.events[0] : group.events);
 
     summary.append(seq, type, payload);
     row.append(summary, detail);
     return row;
   }));
+}
+
+type EventGroup = {
+  type: string;
+  events: AgentUXEvent[];
+};
+
+function groupEvents(input: AgentUXEvent[]): EventGroup[] {
+  const groups: EventGroup[] = [];
+
+  for (const event of input) {
+    const previous = groups.at(-1);
+    if (previous && shouldCoalesceEvent(previous.type, event.type)) {
+      previous.events.push(event);
+    } else {
+      groups.push({ type: event.type, events: [event] });
+    }
+  }
+
+  return groups;
+}
+
+function shouldCoalesceEvent(previousType: string, nextType: string): boolean {
+  if (previousType !== nextType) {
+    return false;
+  }
+  return nextType === "text.delta" ||
+    nextType === "tool.call.args.delta" ||
+    nextType === "artifact.delta" ||
+    nextType === "heartbeat";
+}
+
+function groupSummary(group: EventGroup): string {
+  if (group.events.length === 1) {
+    return eventSummary(group.events[0] as AgentUXEvent);
+  }
+
+  if (group.type === "text.delta") {
+    const text = group.events
+      .map((event) => "delta" in event.payload ? String(event.payload.delta) : "")
+      .join("");
+    return `${group.events.length} deltas, ${text.length} chars`;
+  }
+
+  return `${group.events.length} events`;
 }
 
 function renderStreamRail(viewModel: AgentUXViewModel): void {
@@ -777,6 +920,13 @@ function selectedProvider(): ProviderId {
   return providerSelect.value === "lmstudio" ? "lmstudio" : "openrouter";
 }
 
+function autosizeComposer(): void {
+  promptInput.style.height = "auto";
+  const nextHeight = Math.min(promptInput.scrollHeight, maxComposerHeight);
+  promptInput.style.height = `${nextHeight}px`;
+  promptInput.style.overflowY = promptInput.scrollHeight > maxComposerHeight ? "auto" : "hidden";
+}
+
 function connectionLabel(value: AgentUXConnectionState | undefined): string {
   if (!value) {
     return "Idle";
@@ -790,6 +940,10 @@ function stableJSONStringify(value: unknown): string {
 
 function trimTrailingSlash(value: string): string {
   return value.trim().replace(/\/+$/, "");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function byId<T extends HTMLElement>(id: string): T {

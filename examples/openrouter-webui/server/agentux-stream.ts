@@ -476,13 +476,14 @@ export function resumeBufferMissChunk(runId: string): AgentUXNormalizedAdapterCh
 
 function openRouterErrorChunk(error: unknown): AgentUXNormalizedAdapterChunk {
   const streamError = isOpenRouterStreamError(error) ? error : undefined;
+  const category = openRouterErrorCategory(error);
   return {
     type: "run.error",
     payload: normalizeAgentUXAdapterError(error, {
       code: streamError?.code === undefined ? undefined : String(streamError.code),
-      category: openRouterErrorCategory(error),
+      category,
       retryable: isRetryableOpenRouterError(error),
-      userMessage: "The OpenRouter request failed.",
+      userMessage: openRouterUserMessage(error, category),
       raw: error,
     }),
   };
@@ -612,6 +613,26 @@ function openRouterErrorCategory(error: unknown): RunErrorCategory {
     return "network";
   }
   return "model";
+}
+
+function openRouterUserMessage(error: unknown, category: RunErrorCategory): string {
+  if (category === "quota") {
+    return "The selected provider is rate limited right now. Try again shortly, choose another model, or configure your own OpenRouter key.";
+  }
+  if (category === "auth") {
+    return "The OpenRouter request is not authorized. Check the server API key before retrying.";
+  }
+  if (category === "network") {
+    return "The provider connection failed. Try again in a moment.";
+  }
+  if (category === "policy") {
+    return "The provider blocked this response because of a content policy.";
+  }
+
+  const streamError = isOpenRouterStreamError(error) ? error : undefined;
+  return typeof streamError?.message === "string" && streamError.message.trim().length > 0
+    ? "The provider returned an error before it could answer."
+    : "The OpenRouter request failed.";
 }
 
 function isRetryableOpenRouterError(error: unknown): boolean {

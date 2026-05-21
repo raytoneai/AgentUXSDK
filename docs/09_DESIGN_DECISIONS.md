@@ -128,6 +128,20 @@
 - composer autosize、button press、card expand、status pulse、thinking shimmer 等都属于 UI 层策略。
 - 默认 UI 可以借鉴产品体系视觉 token，但核心包不依赖 Tailwind、Motion、React 或具体图标库。
 
+## Decision 16: Chat surface 和 SDK observability 必须分离
+
+结论：示例 workbench 的左侧是正常用户聊天 UI，右侧是 SDK debug 和功能预览台。错误、reasoning、tool、artifact 都可以出现在左侧聊天 timeline，但左侧只展示用户可读状态；raw provider/debug 数据只能进入右侧 observability。
+
+原因：这个示例既要证明 SDK 可以支撑真实 Agent chat UX，也要让用户或 AI coding agent 快速查明 SDK 做了什么。如果把 debug form、raw provider error、长 JSON 或 absolute error overlay 放进左侧，会破坏聊天体验；如果完全隐藏 debug，又无法解释 canonical events、runtime state、render view model 和 transport 行为。
+
+影响：
+
+- 左侧错误必须是普通 chat/timeline item，不能覆盖 transcript 或 composer。
+- 左侧错误默认用 `userMessage`，不展示 provider raw JSON、developerMessage、user id、headers 或完整错误对象。
+- 右侧必须保留足够的可查信息：Run context、requested model、provider resolved model、runId、seq、event list、state、view model、transport 和 endpoint。
+- OpenRouter 等 provider 把模型 alias 解析为带日期的具体模型时，右侧应标记为 resolved model；只有非 alias 解析才提示 mismatch。
+- 这些都是 example / renderer starter 行为，不新增协议字段，不改变 reducer state shape。
+
 ## 修改决策的流程
 
 如果要推翻以上决策，必须先回答：

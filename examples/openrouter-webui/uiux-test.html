@@ -9,49 +9,45 @@
     <main class="workbench-shell">
       <section class="chat-workbench" aria-labelledby="workbench-title">
         <header class="workbench-header">
-          <div>
+          <div class="workbench-title">
             <h1 id="workbench-title">Agent UX Workbench</h1>
-            <p>Chat surface + canonical event observability</p>
+            <p>Reusable agent chat surface</p>
           </div>
-          <div id="connection-status" class="status-pill">Idle</div>
+          <div class="workbench-header-actions">
+            <details class="chat-settings">
+              <summary>Settings</summary>
+              <section class="provider-strip" aria-label="Provider settings">
+                <label>
+                  <span>Provider</span>
+                  <select id="provider-select">
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="lmstudio">LM Studio</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Model</span>
+                  <select id="model-select" data-default-model="deepseek/deepseek-v4-flash">
+                    <option value="deepseek/deepseek-v4-flash">DeepSeek V4 Flash</option>
+                  </select>
+                </label>
+                <label>
+                  <span>LM Studio base URL</span>
+                  <input id="lmstudio-base-url" value="http://127.0.0.1:1234/v1" autocomplete="off" />
+                </label>
+              </section>
+            </details>
+            <div id="connection-status" class="status-pill">Idle</div>
+          </div>
         </header>
-
-        <section class="provider-strip" aria-label="Provider settings">
-          <label>
-            <span>Provider</span>
-            <select id="provider-select">
-              <option value="openrouter">OpenRouter</option>
-              <option value="lmstudio">LM Studio</option>
-            </select>
-          </label>
-          <label>
-            <span>Model</span>
-            <select id="model-select" data-default-model="deepseek/deepseek-v4-flash">
-              <option value="deepseek/deepseek-v4-flash">DeepSeek V4 Flash</option>
-            </select>
-          </label>
-          <label>
-            <span>LM Studio base URL</span>
-            <input id="lmstudio-base-url" value="http://127.0.0.1:1234/v1" autocomplete="off" />
-          </label>
-        </section>
-
-        <section class="stream-rail" aria-label="Stream stages">
-          <div class="stream-chip" data-stage="provider">Provider</div>
-          <div class="stream-chip" data-stage="adapter">Adapter</div>
-          <div class="stream-chip" data-stage="event">Canonical event</div>
-          <div class="stream-chip" data-stage="runtime">Runtime</div>
-          <div class="stream-chip" data-stage="render">Render</div>
-        </section>
-
-        <section id="error-area" class="error-area" hidden></section>
 
         <section id="chat-transcript" class="chat-transcript" aria-live="polite">
           <div class="chat-empty">Ask a question to watch provider chunks become Agent UX events.</div>
         </section>
 
         <form id="run-form" class="workbench-composer">
-          <textarea id="prompt-input" rows="2" autocomplete="off">Explain how Agent UX splits provider streams into stable UI state.</textarea>
+          <div class="composer-box">
+            <textarea id="prompt-input" rows="1" autocomplete="off" placeholder="Message the agent">Explain how Agent UX splits provider streams into stable UI state.</textarea>
+          </div>
           <div class="composer-actions">
             <label class="toggle-row">
               <input id="demo-tool-input" type="checkbox" />
@@ -89,6 +85,18 @@
         </section>
 
         <section id="diagnostic-summary" class="diagnostic-summary">Waiting for a run.</section>
+
+        <section id="error-area" class="error-area" hidden></section>
+
+        <section id="debug-context" class="debug-context" aria-label="Current run debug context"></section>
+
+        <section class="stream-rail" aria-label="Stream stages">
+          <div class="stream-chip" data-stage="provider">Provider</div>
+          <div class="stream-chip" data-stage="adapter">Adapter</div>
+          <div class="stream-chip" data-stage="event">Canonical event</div>
+          <div class="stream-chip" data-stage="runtime">Runtime</div>
+          <div class="stream-chip" data-stage="render">Render</div>
+        </section>
 
         <section id="endpoint-reference" class="endpoint-reference" aria-label="Provider endpoints">
           <h2>Endpoint reference</h2>

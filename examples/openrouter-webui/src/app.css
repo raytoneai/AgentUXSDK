@@ -315,6 +315,9 @@ button:active:not(:disabled) {
   padding: 10px 12px;
   font-size: 14px;
   line-height: 1.45;
+  max-height: 120px;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .output-panel {
@@ -623,7 +626,8 @@ summary {
   grid-template-columns: minmax(0, 1.2fr) minmax(360px, 0.8fr);
   gap: 16px;
   width: min(1440px, calc(100vw - 28px));
-  min-height: calc(100vh - 28px);
+  height: calc(100vh - 28px);
+  min-height: 680px;
   margin: 14px auto;
 }
 
@@ -637,17 +641,25 @@ summary {
 }
 
 .chat-workbench {
+  position: relative;
   display: grid;
-  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
-  gap: 12px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  overflow: hidden;
   padding: 18px;
 }
 
 .workbench-header {
+  position: relative;
+  z-index: 3;
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  align-items: start;
+  align-items: flex-start;
+}
+
+.workbench-title {
+  min-width: 0;
 }
 
 .workbench-header h1 {
@@ -661,13 +673,48 @@ summary {
   font-size: 13px;
 }
 
-.provider-strip {
+.workbench-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chat-settings {
+  position: relative;
+}
+
+.chat-settings > summary {
   display: grid;
-  grid-template-columns: minmax(150px, 0.55fr) minmax(220px, 1fr) minmax(210px, 0.8fr);
+  min-width: 86px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--ink-100);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--tx-sec);
+  font-size: 13px;
+  font-weight: 780;
+  list-style: none;
+}
+
+.chat-settings > summary::-webkit-details-marker {
+  display: none;
+}
+
+.provider-strip {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 10;
+  display: grid;
+  width: min(720px, calc(100vw - 40px));
+  grid-template-columns: minmax(140px, 0.55fr) minmax(220px, 1fr) minmax(210px, 0.8fr);
   gap: 10px;
   border: 1px solid var(--ink-100);
   border-radius: 8px;
-  background: var(--canvas);
+  background: var(--surface);
+  box-shadow: 0 18px 42px -24px rgba(14, 42, 71, 0.35);
   padding: 10px;
 }
 
@@ -709,7 +756,7 @@ summary {
 
 .chat-transcript {
   display: flex;
-  min-height: 360px;
+  min-height: 0;
   overflow: auto;
   flex-direction: column;
   gap: 12px;
@@ -719,6 +766,7 @@ summary {
     linear-gradient(180deg, rgba(14, 42, 71, 0.025), transparent 180px),
     #fff;
   padding: 16px;
+  scroll-behavior: smooth;
 }
 
 .chat-empty {
@@ -746,6 +794,13 @@ summary {
 
 .chat-bubble.assistant {
   align-self: flex-start;
+}
+
+.chat-bubble.error {
+  align-self: flex-start;
+  border-color: #ffcdc7;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .bubble-meta {
@@ -778,6 +833,7 @@ summary {
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .event-bubble.reasoning {
@@ -797,8 +853,10 @@ summary {
 
 .event-bubble.error {
   border-color: #ffcdc7;
+  border-radius: 8px;
   background: var(--danger-bg);
   color: var(--danger);
+  line-height: 1.45;
 }
 
 .agent-think-card,
@@ -1068,12 +1126,32 @@ summary {
 
 .workbench-composer {
   display: grid;
-  gap: 10px;
+  gap: 8px;
+  border: 1px solid var(--ink-100);
+  border-radius: 8px;
+  background: #fff;
+  padding: 9px;
+  box-shadow: 0 -10px 30px -28px rgba(14, 42, 71, 0.5);
+}
+
+.composer-box {
+  min-width: 0;
 }
 
 .workbench-composer textarea {
-  min-height: 58px;
+  display: block;
+  max-height: 160px;
+  min-height: 42px;
+  border: 0;
+  padding: 8px 9px;
+  background: transparent;
+  box-shadow: none;
   resize: none;
+}
+
+.workbench-composer textarea:focus {
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .composer-actions {
@@ -1086,8 +1164,9 @@ summary {
 .composer-actions .toggle-row {
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 8px 10px;
-  background: #fff;
+  padding: 7px 9px;
+  background: var(--canvas);
+  font-size: 12px;
 }
 
 .composer-actions button {
@@ -1114,6 +1193,7 @@ summary {
 
 .observer-summary div,
 .diagnostic-summary,
+.debug-context,
 .endpoint-reference,
 .pipeline-view,
 .debug-pane {
@@ -1162,6 +1242,51 @@ summary {
   border-color: #ffcdc7;
   background: var(--danger-bg);
   color: var(--danger);
+}
+
+.debug-context {
+  padding: 10px 11px;
+  background: var(--canvas);
+}
+
+.debug-context[data-state="warning"] {
+  border-color: rgba(212, 158, 71, 0.42);
+  background: var(--gold-100);
+}
+
+.debug-context[data-state="resolved"] {
+  border-color: rgba(31, 142, 94, 0.28);
+  background: rgba(31, 142, 94, 0.08);
+}
+
+.debug-context-heading {
+  margin-bottom: 8px;
+  color: var(--navy-900);
+  font-size: 12px;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.debug-context dl {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.debug-context dt {
+  color: var(--tx-mut);
+  font-weight: 800;
+}
+
+.debug-context dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--tx-sec);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .endpoint-reference,
@@ -1234,7 +1359,7 @@ summary {
 .debug-pane {
   min-height: 0;
   overflow: auto;
-  padding: 10px;
+  padding: 8px;
 }
 
 .debug-pane pre {
@@ -1248,7 +1373,7 @@ summary {
 
 .event-stream {
   display: grid;
-  gap: 7px;
+  gap: 5px;
 }
 
 .event-row {
@@ -1263,12 +1388,16 @@ summary {
 
 .event-row summary {
   display: grid;
-  min-height: 42px;
-  grid-template-columns: 44px minmax(120px, 0.7fr) minmax(0, 1fr);
+  min-height: 34px;
+  grid-template-columns: 64px minmax(112px, 0.7fr) minmax(0, 1fr);
   gap: 8px;
   align-items: center;
-  padding: 8px 9px;
+  padding: 6px 8px;
   cursor: pointer;
+}
+
+.event-group summary {
+  background: rgba(247, 247, 246, 0.72);
 }
 
 .event-row summary:hover {
@@ -1355,9 +1484,16 @@ summary {
 @media (max-width: 1040px) {
   .workbench-shell {
     grid-template-columns: 1fr;
+    height: auto;
+    min-height: 0;
+  }
+
+  .chat-workbench {
+    min-height: min(760px, calc(100vh - 20px));
   }
 
   .observer-panel {
+    max-height: none;
     overflow: visible;
   }
 }
@@ -1372,6 +1508,20 @@ summary {
   .stream-rail,
   .observer-summary {
     grid-template-columns: 1fr;
+  }
+
+  .provider-strip {
+    left: auto;
+    right: 0;
+    width: min(360px, calc(100vw - 32px));
+  }
+
+  .workbench-header {
+    display: grid;
+  }
+
+  .workbench-header-actions {
+    justify-content: space-between;
   }
 
   .debug-tabs {

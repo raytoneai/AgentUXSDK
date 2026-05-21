@@ -14,10 +14,16 @@ Completed in the current branch:
   - renders tool calls as lifecycle cards with status dots, args/result detail blocks, progress, and approval emphasis;
   - renders code segments with a lightweight chrome bar;
   - changes canonical event rows from inert buttons to expandable event details with full JSON.
+  - turns the left side into a normal chat surface with a bounded composer, user bubbles, assistant bubbles, and user-facing error bubbles;
+  - keeps high-value debug data in the right panel through Run context, Events, State, ViewModel, and Transport;
+  - treats OpenRouter alias resolution such as `model` -> `model-YYYYMMDD` as a resolved model rather than a mismatch.
 - `examples/openrouter-webui/src/app.css`
   - adds product-system visual tokens inspired by the uploaded example package: navy, gold, paper/canvas/surface, semantic status colors;
   - adds restrained interaction motion: button press feedback, status pulse, thinking shimmer, caret blink, reduced-motion fallback;
   - removes the previous infinite stream-chip scan animation.
+  - removes overlay error behavior so errors never cover the chat transcript or composer.
+- `examples/openrouter-webui/server/agentux-stream.ts`
+  - maps common OpenRouter failures such as rate limits to short user-facing messages while preserving raw provider details for debug panels.
 - Docs now record the UI direction in `docs/05_RENDERING_UX_POLICY.md`, `docs/09_DESIGN_DECISIONS.md`, and `examples/openrouter-webui/README.md`.
 
 Important boundary: no SDK protocol, runtime, reducer, adapter, transport, or render-core data structures were changed. The current implementation is example UI/rendering only.
@@ -32,37 +38,26 @@ npm run test
 
 Both passed. The example test suite reported 36 passing tests.
 
-User feedback to address next:
+Latest user feedback addressed:
 
-- The current `uiux-test.html` left side still behaves too much like a debug form.
-- The textarea/composer can grow too tall and should be redesigned as a bounded ChatGPT-like composer.
-- The left side should become the primary reusable AI chat UI for testing SDK UX.
-- The right side should remain observability: Events, State, ViewModel, Transport, pipeline, endpoint details.
+- The current `uiux-test.html` left side should be a normal chat UI, not a debug form.
+- Errors should display as normal chat errors on the left, not as overlays and not as raw provider JSON.
+- The right side should remain SDK observability and feature preview: Run context, Events, State, ViewModel, Transport, pipeline, endpoint details.
 
 Recommended next implementation steps:
 
-1. Fix composer growth first.
-   - Keep the composer pinned at the bottom of the chat shell.
-   - Make the textarea autosize only up to about `160px`.
-   - Set `overflow-y: auto` after that.
-   - Submit should move the text into a user bubble and clear the textarea.
-2. Convert the left column into a three-row chat shell.
-   - Header: fixed content height.
-   - Messages: `min-height: 0; overflow-y: auto`.
-   - Composer: fixed/sticky bottom area.
-   - Avoid the whole page growing because of prompt text.
-3. Move low-frequency controls out of the main chat flow.
-   - Provider/model can stay compact in the header or move behind a settings/details row.
-   - LM Studio base URL should not dominate the main chat surface.
-   - Stream pipeline explanation belongs on the right, not above messages.
-4. Improve right-side observability density.
-   - Group repeated `text.delta` rows by type/count by default.
-   - Keep raw events available behind expansion.
-   - Do not let the event list visually compete with the chat output.
-5. Preserve the data boundary.
+1. Preserve the data boundary.
    - Do not add protocol fields for purely visual concerns.
    - Do not change runtime state shape for composer layout.
    - Keep visual smoothing as UI-layer behavior unless changing `@agent-ux/runtime` is explicitly requested.
+2. Continue improving right-side observability density.
+   - Keep grouped high-frequency events by type/count by default.
+   - Keep raw events available behind expansion.
+   - Do not let the event list visually compete with the chat output.
+3. Add targeted browser regression coverage for the error path.
+   - A provider 429 should render a user-facing error bubble in the chat transcript.
+   - Raw provider JSON should remain visible only in the right-side debug panes.
+   - The composer should remain visible and usable after an error.
 
 Design rules to keep:
 

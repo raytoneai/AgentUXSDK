@@ -35,8 +35,11 @@ Current UI direction:
 - Left side should feel like a common AI chat interface: fixed header, independently scrollable messages, and a bounded bottom composer.
 - The composer should autosize only up to a small maximum height and then scroll internally.
 - Submitting a prompt should move it into a user message bubble and clear the input.
-- Reasoning/tool/artifact/error should render as reusable visual primitives suitable for a starter SDK UI.
+- Reasoning/tool/artifact/error should render as reusable timeline primitives suitable for a starter SDK UI.
+- Errors on the left are normal chat items with user-facing copy. Raw provider errors and developer details belong on the right, never as a floating overlay over the chat.
 - Right-side observability remains available for SDK debugging and event replay inspection.
+- `Run context` summarizes the latest prompt, requested model, provider-resolved model, run id, retained event count, and seq so a user or coding agent can quickly explain what happened.
+- OpenRouter model aliases may resolve to dated provider model ids, such as `deepseek/deepseek-v4-flash` -> `deepseek/deepseek-v4-flash-YYYYMMDD`. The workbench treats that as a resolved model, not a mismatch.
 
 Enable `Demo tool` in the UI to send a forced OpenRouter function tool call. The local adapter maps the provider `tool_calls` stream into canonical `tool.call.*` events and stops at `tool.call.awaiting_approval`. The Tools panel can then send `tool.call.approval.submitted` to the local `/api/client-events` endpoint; the server executes the built-in demo lookup tool, publishes correlated `tool.call.running/result/finished` events, sends the result back to OpenRouter, and streams the final assistant answer before finishing the run. If a model rejects `tool_choice`, switch to an OpenRouter model with tool-call support.
 

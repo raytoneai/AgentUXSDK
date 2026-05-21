@@ -176,11 +176,20 @@ cancelled
 
 错误 payload 有 userMessage 和 developerMessage。
 
-普通 UI 只展示 userMessage。
+普通 Chat UI 只展示 userMessage，并把错误作为一条正常 timeline/chat item 渲染在消息流里。错误不能用 absolute/floating overlay 覆盖 transcript 或 composer，也不能把 provider raw JSON 塞进聊天气泡。
 
-开发者面板可以展示 developerMessage、code、category、raw。
+开发者面板可以展示 developerMessage、code、category、raw、transport 状态、runId、seq、请求模型和 provider 回报模型。
 
 不要把 provider raw error 直接展示给普通用户。
+
+如果 provider 回报模型是请求模型的 resolved alias，例如 `model` -> `model-YYYYMMDD`，开发者面板应标记为 resolved model，而不是误报为 mismatch。只有 provider 回报的模型不等于请求模型且不是请求模型前缀解析结果时，才应提示 model mismatch。
+
+对 starter chat UI 的默认建议：
+
+- 左侧主表面保持常规聊天体验：用户气泡、助手气泡、错误气泡、底部 composer。
+- 右侧 observability 承载 SDK debug：Events、State、ViewModel、Transport、Run context、endpoint 和 pipeline。
+- 用户可见错误应短、可行动，例如“provider 被限流，请稍后重试、换模型或配置自己的 key”。
+- raw provider message、rate-limit provider name、user id、headers、完整 JSON 等只进入 debug 面板。
 
 ## Code block UX
 
