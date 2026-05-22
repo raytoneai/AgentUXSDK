@@ -579,46 +579,55 @@ function ToolGlyph({ name }: { name: string }) {
   );
 }
 
+const TOOL_GLYPH_SVG_PROPS = {
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: "1.5",
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+};
+
 function ToolGlyphIcon({ kind }: { kind: ToolGlyphKind }) {
   switch (kind) {
     case "file":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <path d="M7 3h7l4 4v14H7z" />
           <path d="M14 3v5h5M9 13h6M9 17h5" />
         </svg>
       );
     case "write":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <path d="M4 20l4-1 10-10-3-3L5 16z" />
           <path d="M13 6l3 3M9 20h11" />
         </svg>
       );
     case "shell":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <path d="M4 6h16v12H4z" />
           <path d="M7 10l3 2-3 2M12 15h5" />
         </svg>
       );
     case "search":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <circle cx="10.5" cy="10.5" r="5.5" />
           <path d="M15 15l5 5" />
         </svg>
       );
     case "web":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <circle cx="12" cy="12" r="8" />
           <path d="M4 12h16M12 4c2 2.4 3 5.1 3 8s-1 5.6-3 8M12 4c-2 2.4-3 5.1-3 8s1 5.6 3 8" />
         </svg>
       );
     case "git":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <path d="M7 7h7a4 4 0 0 1 0 8H8" />
           <circle cx="7" cy="7" r="2" />
           <circle cx="7" cy="17" r="2" />
@@ -627,20 +636,21 @@ function ToolGlyphIcon({ kind }: { kind: ToolGlyphKind }) {
       );
     case "data":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <ellipse cx="12" cy="6" rx="7" ry="3" />
           <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
         </svg>
       );
     case "code":
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <path d="M9 8l-4 4 4 4M15 8l4 4-4 4M13 5l-2 14" />
         </svg>
       );
     case "tool":
+    default:
       return (
-        <svg viewBox="0 0 24 24">
+        <svg {...TOOL_GLYPH_SVG_PROPS}>
           <path d="M14 6l4 4-8 8H6v-4z" />
           <path d="M13 7l4 4" />
         </svg>

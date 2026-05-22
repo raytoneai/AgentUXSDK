@@ -26,7 +26,7 @@ Open the URL printed by Vite. The default model is `deepseek/deepseek-v4-flash`.
 
 `OPENROUTER_API_KEY` is read only by the local server middleware. Browser code never calls OpenRouter directly and never receives the key.
 
-The original page is available at `/`. A second UI/UX workbench is available at `/uiux-test.html`. It is evolving into the default reusable Agent chat surface for the SDK: the left side is the primary user-facing chat test UI, while the right side stays focused on canonical event, runtime state, render view model, transport, endpoint, and pipeline inspection. It can run against OpenRouter or a local LM Studio OpenAI-compatible endpoint, defaulting to `http://127.0.0.1:1234/v1/chat/completions`.
+The workbench is available at `/` as the default reusable Agent chat surface for the SDK: the left side is the primary user-facing chat test UI, while the right side stays focused on canonical event, runtime state, render view model, transport, endpoint, and pipeline inspection. It can run against OpenRouter or a local LM Studio OpenAI-compatible endpoint, defaulting to `http://127.0.0.1:1234/v1/chat/completions`.
 
 The workbench UI intentionally keeps SDK data boundaries intact. Reasoning cards, tool call cards, code block chrome, event expansion, visual smoothing, and motion tokens are derived from render-core/runtime state in the example UI layer. They do not add protocol fields or change reducer state shape.
 

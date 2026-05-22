@@ -3,75 +3,91 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Agent UX OpenRouter WebUI</title>
+    <title>Agent UX Workbench</title>
   </head>
-  <body>
-    <main class="app-shell">
-      <section class="run-panel" aria-labelledby="app-title">
-        <header class="topbar">
-          <div>
-            <h1 id="app-title">Agent UX OpenRouter WebUI</h1>
-            <p>Canonical stream test bench</p>
-          </div>
-          <div id="connection-status" class="status-pill">Idle</div>
-        </header>
-
-        <form id="run-form" class="composer">
-          <label for="prompt-input">Prompt</label>
-          <textarea id="prompt-input" rows="5" autocomplete="off">Explain how Agent UX canonical events protect UI code from provider stream churn.</textarea>
-
-          <label for="model-select">Model</label>
-          <div class="model-controls">
-            <select id="model-select" data-default-model="deepseek/deepseek-v4-flash">
-              <option value="deepseek/deepseek-v4-flash">DeepSeek V4 Flash</option>
-            </select>
-            <div class="field-hint-row">
-              <span id="provider-key-status" class="field-hint" data-state="pending">checking OPENROUTER_API_KEY</span>
-              <span id="model-source-status" class="field-hint" data-state="pending">loading models</span>
-            </div>
+  <body class="workbench-body">
+    <main class="workbench-shell">
+      <section class="chat-workbench" aria-labelledby="workbench-title">
+        <header class="workbench-header">
+          <div class="workbench-title">
+            <h1 id="workbench-title">Agent UX Workbench</h1>
           </div>
 
-          <fieldset class="reasoning-controls">
-            <label for="reasoning-mode-input">Reasoning</label>
-            <select id="reasoning-mode-input">
-              <option value="auto">Auto</option>
-              <option value="off">Off</option>
-              <option value="low">Fast</option>
-              <option value="medium">Balanced</option>
-              <option value="high">Deep</option>
-              <option value="budget">Budget</option>
-            </select>
-
-            <label for="reasoning-budget-input">Budget</label>
-            <input id="reasoning-budget-input" type="number" min="1" step="1" value="512" disabled />
-
-            <label class="toggle-row">
+          <section class="provider-bar" aria-label="Provider settings">
+            <label class="provider-field">
+              <span class="provider-label">Provider</span>
+              <select id="provider-select">
+                <option value="openrouter">OpenRouter</option>
+                <option value="lmstudio">LM Studio</option>
+              </select>
+            </label>
+            <label class="provider-field">
+              <span class="provider-label">Model</span>
+              <select id="model-select" data-default-model="deepseek/deepseek-v4-flash">
+                <option value="deepseek/deepseek-v4-flash">DeepSeek V4 Flash</option>
+              </select>
+            </label>
+            <label class="provider-field lmstudio-url-field" id="lmstudio-url-field" hidden>
+              <span class="provider-label">LM Studio URL</span>
+              <input id="lmstudio-base-url" value="http://127.0.0.1:1234/v1" autocomplete="off" />
+            </label>
+            <label class="provider-field" id="reasoning-mode-field">
+              <span class="provider-label">Reasoning</span>
+              <select id="reasoning-mode-input">
+                <option value="auto">Auto</option>
+                <option value="off">Off</option>
+                <option value="low">Fast</option>
+                <option value="medium">Balanced</option>
+                <option value="high">Deep</option>
+                <option value="budget">Budget</option>
+              </select>
+            </label>
+            <label class="provider-field reasoning-budget-field" id="reasoning-budget-field" hidden>
+              <span class="provider-label">Budget tokens</span>
+              <input id="reasoning-budget-input" type="number" min="1" step="1" value="512" disabled />
+            </label>
+            <label class="toggle-row provider-toggle" id="exclude-reasoning-field">
               <input id="exclude-reasoning-input" type="checkbox" />
               <span>Exclude reasoning</span>
             </label>
-          </fieldset>
+          </section>
 
-          <label class="toggle-row">
-            <input id="demo-tool-input" type="checkbox" />
-            <span>Demo tool</span>
-          </label>
-          <label class="toggle-row">
-            <input id="demo-artifact-input" type="checkbox" />
-            <span>Demo UI artifact</span>
-          </label>
-          <label class="toggle-row">
-            <input id="demo-capability-input" type="checkbox" />
-            <span>Demo capability</span>
-          </label>
+          <div class="workbench-header-actions">
+            <button id="new-chat-button" type="button" class="new-chat-btn" hidden>New chat</button>
+            <div id="connection-status" class="status-pill">Idle</div>
+          </div>
+        </header>
 
-          <div class="button-row">
+        <section id="chat-transcript" class="chat-transcript">
+          <div class="chat-empty">Ask a question to watch provider chunks become Agent UX events.</div>
+        </section>
+
+        <form id="run-form" class="workbench-composer">
+          <div class="composer-box">
+            <textarea id="prompt-input" rows="1" autocomplete="off" placeholder="Message the agent">Explain how Agent UX splits provider streams into stable UI state.</textarea>
+          </div>
+          <div class="composer-actions">
+            <label class="toggle-row">
+              <input id="demo-tool-input" type="checkbox" />
+              <span>Tool</span>
+            </label>
+            <label class="toggle-row">
+              <input id="demo-artifact-input" type="checkbox" />
+              <span>Artifact</span>
+            </label>
+            <label class="toggle-row">
+              <input id="demo-capability-input" type="checkbox" />
+              <span>Capability</span>
+            </label>
             <button id="run-button" type="submit">Run</button>
             <button id="stop-button" type="button" disabled>Stop</button>
             <button id="resume-button" type="button" disabled>Resume</button>
           </div>
         </form>
+      </section>
 
-        <section class="status-grid" aria-label="Run state">
+      <aside class="observer-panel" aria-label="Agent UX observability">
+        <section class="observer-summary">
           <div>
             <span>Run</span>
             <strong id="run-status">idle</strong>
@@ -86,37 +102,70 @@
           </div>
         </section>
 
+        <section id="diagnostic-summary" class="diagnostic-summary">Waiting for a run.</section>
+
         <section id="error-area" class="error-area" hidden></section>
 
-        <section class="output-panel" aria-live="polite" aria-label="Assistant output">
-          <div id="timeline" class="timeline empty">No messages</div>
-        </section>
-      </section>
+        <section id="debug-context" class="debug-context" aria-label="Current run debug context"></section>
 
-      <aside class="side-panel">
-        <section>
-          <h2>Reasoning</h2>
-          <div id="reasoning-state" class="empty-state">No public reasoning state</div>
+        <section id="capability-state" class="capability-list empty-state" aria-label="Capability tray">No capabilities</section>
+
+        <section class="stream-rail" aria-label="Stream stages">
+          <div class="stream-chip" data-stage="provider">Provider</div>
+          <div class="stream-chip" data-stage="adapter">Adapter</div>
+          <div class="stream-chip" data-stage="event">Canonical event</div>
+          <div class="stream-chip" data-stage="runtime">Runtime</div>
+          <div class="stream-chip" data-stage="render">Render</div>
         </section>
-        <section>
-          <h2>Tools</h2>
-          <div id="tool-state" class="empty-state">No tool calls</div>
+
+        <section id="endpoint-reference" class="endpoint-reference" aria-label="Provider endpoints">
+          <h2>Endpoint reference</h2>
+          <div id="endpoint-list"></div>
         </section>
-        <section>
-          <h2>Artifacts</h2>
-          <div id="artifact-state" class="empty-state">No artifacts</div>
+
+        <section id="pipeline-view" class="pipeline-view">
+          <h2>Pipeline</h2>
+          <ol>
+            <li>Provider raw chunk</li>
+            <li>Adapter normalized chunk</li>
+            <li>Canonical AgentUXEvent</li>
+            <li>Runtime state</li>
+            <li>Render view model</li>
+            <li>UI node</li>
+          </ol>
         </section>
-        <section>
-          <h2>Capabilities</h2>
-          <div id="capability-state" class="empty-state">No capabilities</div>
+
+        <nav class="debug-tabs" aria-label="Debug views">
+          <button type="button" data-debug-tab="events" aria-pressed="true">Events</button>
+          <button type="button" data-debug-tab="state" aria-pressed="false">State</button>
+          <button type="button" data-debug-tab="viewmodel" aria-pressed="false">ViewModel</button>
+          <button type="button" data-debug-tab="transport" aria-pressed="false">Transport</button>
+        </nav>
+
+        <section id="events-panel" class="debug-pane" data-panel="events">
+          <div class="event-controls">
+            <label class="toggle-row autoscroll-toggle">
+              <input id="event-autoscroll" type="checkbox" checked />
+              <span>Auto-scroll</span>
+            </label>
+            <button id="event-clear-btn" type="button" class="event-ctrl-btn">Clear</button>
+            <button id="event-download-btn" type="button" class="event-ctrl-btn">↓ JSONL</button>
+          </div>
+          <div id="event-stream" class="event-stream"></div>
         </section>
-        <details class="debug-panel">
-          <summary>Canonical events</summary>
-          <pre id="event-log"></pre>
-        </details>
+        <section id="state-panel" class="debug-pane" data-panel="state" hidden>
+          <pre id="state-log"></pre>
+        </section>
+        <section id="viewmodel-panel" class="debug-pane" data-panel="viewmodel" hidden>
+          <pre id="viewmodel-log"></pre>
+        </section>
+        <section id="transport-panel" class="debug-pane" data-panel="transport" hidden>
+          <pre id="transport-log"></pre>
+        </section>
       </aside>
     </main>
 
+    <pre id="event-log" hidden></pre>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

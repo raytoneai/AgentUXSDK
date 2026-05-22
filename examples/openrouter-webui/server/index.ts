@@ -68,6 +68,7 @@ export type RunRequestBody = {
   demoCapability?: unknown;
   reasoning?: unknown;
   excludeReasoning?: unknown;
+  messages?: unknown;
 };
 
 export type OpenRouterExampleEnv = {
@@ -251,6 +252,7 @@ export async function handleApiRequest(
   const demoCapability = booleanValue(body.demoCapability);
   const reasoning = reasoningRequestPolicyValue(body.reasoning);
   const excludeReasoning = booleanValue(body.excludeReasoning);
+  const historyMessages = conversationMessagesValue(body.messages);
 
   if (requestedRunId && !prompt) {
     const session = sessions.get(requestedRunId);
@@ -286,11 +288,15 @@ export async function handleApiRequest(
     return true;
   }
 
+  const runMessages: OpenRouterChatMessage[] = historyMessages
+    ? [...historyMessages, { role: "user", content: prompt }]
+    : [{ role: "user", content: prompt }];
+
   if (provider === "lmstudio") {
     startLMStudioRun(session, {
       baseUrl: lmStudioBaseUrl,
       model: model || DEFAULT_LM_STUDIO_MODEL,
-      messages: [{ role: "user", content: prompt }],
+      messages: runMessages,
     });
   } else {
     startOpenRouterRun(session, {
@@ -298,7 +304,7 @@ export async function handleApiRequest(
       model,
       referer: env.referer,
       appTitle: env.appTitle,
-      messages: [{ role: "user", content: prompt }],
+      messages: runMessages,
       demoTool,
       reasoning,
       excludeReasoning,
@@ -1345,6 +1351,19 @@ function providerValue(value: unknown): RunProvider {
 
 function booleanValue(value: unknown): boolean {
   return value === true || value === "true";
+}
+
+function conversationMessagesValue(value: unknown): OpenRouterChatMessage[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: OpenRouterChatMessage[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) return undefined;
+    const role = item.role;
+    const content = item.content;
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string") return undefined;
+    out.push({ role, content });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function reasoningRequestPolicyValue(value: unknown): ReasoningRequestPolicy | undefined {

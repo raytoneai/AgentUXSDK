@@ -57,10 +57,7 @@ export default defineConfig({
     outDir: resolve(root, "dist"),
     emptyOutDir: true,
     rollupOptions: {
-      input: {
-        main: resolve(root, "index.html"),
-        uiuxTest: resolve(root, "uiux-test.html"),
-      },
+      input: resolve(root, "index.html"),
     },
   },
 });

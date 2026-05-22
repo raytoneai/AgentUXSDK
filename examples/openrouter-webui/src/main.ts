@@ -9,6 +9,7 @@ import {
   createAgentUXViewModel,
   type AgentUXCapabilityTrayItem,
   type AgentUXTimelineItem,
+  type AgentUXViewModel,
 } from "@agent-ux/render-core";
 import { createAgentUXRuntime } from "@agent-ux/runtime";
 import {
@@ -19,13 +20,39 @@ import {
 
 import "./app.css";
 
+type ProviderId = "openrouter" | "lmstudio";
+
+type ModelOption = {
+  id: string;
+  name: string;
+  family: string;
+  contextLength: number;
+  maxOutputTokens: number;
+  capabilities?: string[];
+};
+
+type ProviderStatusResponse = {
+  provider: "openrouter";
+  configured: boolean;
+  source: "server-env";
+};
+
+type ModelsResponse = {
+  provider: "openrouter";
+  source: "remote" | "fallback";
+  warning?: string;
+  models: ModelOption[];
+};
+
 const form = byId<HTMLFormElement>("run-form");
 const promptInput = byId<HTMLTextAreaElement>("prompt-input");
+const providerSelect = byId<HTMLSelectElement>("provider-select");
 const modelSelect = byId<HTMLSelectElement>("model-select");
-const providerKeyStatus = byId<HTMLElement>("provider-key-status");
-const modelSourceStatus = byId<HTMLElement>("model-source-status");
+const lmStudioBaseUrlInput = byId<HTMLInputElement>("lmstudio-base-url");
+const lmStudioUrlField = byId<HTMLElement>("lmstudio-url-field");
 const reasoningModeInput = byId<HTMLSelectElement>("reasoning-mode-input");
 const reasoningBudgetInput = byId<HTMLInputElement>("reasoning-budget-input");
+const reasoningBudgetField = byId<HTMLElement>("reasoning-budget-field");
 const excludeReasoningInput = byId<HTMLInputElement>("exclude-reasoning-input");
 const demoToolInput = byId<HTMLInputElement>("demo-tool-input");
 const demoArtifactInput = byId<HTMLInputElement>("demo-artifact-input");
@@ -33,38 +60,88 @@ const demoCapabilityInput = byId<HTMLInputElement>("demo-capability-input");
 const runButton = byId<HTMLButtonElement>("run-button");
 const stopButton = byId<HTMLButtonElement>("stop-button");
 const resumeButton = byId<HTMLButtonElement>("resume-button");
-const connectionStatus = byId<HTMLDivElement>("connection-status");
+const newChatButton = byId<HTMLButtonElement>("new-chat-button");
+const connectionStatus = byId<HTMLElement>("connection-status");
 const runStatus = byId<HTMLElement>("run-status");
 const lastSeqNode = byId<HTMLElement>("last-seq");
 const runIdNode = byId<HTMLElement>("run-id");
+const diagnosticSummary = byId<HTMLElement>("diagnostic-summary");
+const debugContext = byId<HTMLElement>("debug-context");
+const endpointList = byId<HTMLElement>("endpoint-list");
 const errorArea = byId<HTMLElement>("error-area");
-const timelineNode = byId<HTMLElement>("timeline");
-const reasoningState = byId<HTMLElement>("reasoning-state");
-const toolState = byId<HTMLElement>("tool-state");
-const artifactState = byId<HTMLElement>("artifact-state");
-const capabilityState = byId<HTMLElement>("capability-state");
-const eventLog = byId<HTMLElement>("event-log");
+const chatTranscript = byId<HTMLElement>("chat-transcript");
+const eventStream = byId<HTMLElement>("event-stream");
+const stateLog = byId<HTMLElement>("state-log");
+const viewModelLog = byId<HTMLElement>("viewmodel-log");
+const transportLog = byId<HTMLElement>("transport-log");
+const eventAutoscroll = byId<HTMLInputElement>("event-autoscroll");
+const eventClearBtn = byId<HTMLButtonElement>("event-clear-btn");
+const eventDownloadBtn = byId<HTMLButtonElement>("event-download-btn");
+const capabilityStateEl = byId<HTMLElement>("capability-state");
+const eventLogEl = byId<HTMLElement>("event-log");
 
 const runtime = createAgentUXRuntime();
 
 let abortController: AbortController | undefined;
 let connection: AgentUXConnectionState | undefined;
+let transportError: AgentUXTransportError | undefined;
 let events: AgentUXEvent[] = [];
 let localError: string | undefined;
-let transportError: AgentUXTransportError | undefined;
 let currentRunId: string | undefined;
 let lastSeq: number | undefined;
 let running = false;
 let localRunStatusOverride: string | undefined;
-let clientSeq = Number(window.localStorage.getItem("agent-ux-client-seq") ?? "0");
+let submittedPrompt: string | undefined;
+let submittedProvider: ProviderId | undefined;
+let submittedModel: string | undefined;
+let submittedModelLabel: string | undefined;
+type SmoothState = { current: string; full: string };
+const smoothedMessages = new Map<string, SmoothState>();
+let smoothingFrame: number | undefined;
+const maxComposerHeight = 160;
+
+// Client identity and pending action deduplication
 const clientId = getOrCreateClientId();
+let clientSeq = Number(window.localStorage.getItem("agent-ux-client-seq") ?? "0");
 const pendingClientActions = new Set<string>();
 
+type ConversationMessage = { role: "user" | "assistant"; content: string };
+let conversationHistory: ConversationMessage[] = [];
+let currentRunCaptured = false;
+const introducedItemIds = new Set<string>();
+// Preserves user-toggled open/closed state across renderChat rebuilds
+const detailsOpenOverride = new Map<string, boolean>();
+const eventTimestamps = new Map<number, number>();
+let runStartedAt: number | undefined;
+let runDurationMs: number | undefined;
+let runTotalTokens: number | undefined;
+
 runtime.subscribe(render);
+promptInput.addEventListener("input", autosizeComposer);
+providerSelect.addEventListener("change", () => {
+  applyProviderMode();
+  void loadModelOptions();
+  render();
+});
+lmStudioBaseUrlInput.addEventListener("change", render);
 reasoningModeInput.addEventListener("change", updateReasoningBudgetState);
 updateReasoningBudgetState();
-void loadProviderSettings();
-render();
+newChatButton.addEventListener("click", clearConversation);
+eventClearBtn.addEventListener("click", () => {
+  events = [];
+  eventTimestamps.clear();
+  renderEvents();
+});
+eventDownloadBtn.addEventListener("click", downloadEventsJSONL);
+chatTranscript.addEventListener("scroll", () => {
+  if (isChatAtBottom()) {
+    chatTranscript.querySelector(".jump-latest-btn")?.remove();
+  }
+});
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-debug-tab]")) {
+  button.addEventListener("click", () => selectDebugTab(button.dataset.debugTab ?? "events"));
+}
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -75,8 +152,8 @@ stopButton.addEventListener("click", () => {
   abortController?.abort();
   running = false;
   localRunStatusOverride = "cancelled";
-  transportError = undefined;
   connection = connection ? { ...connection, status: "closed", stall: undefined } : { status: "closed" };
+  transportError = undefined;
   render();
 });
 
@@ -85,6 +162,11 @@ resumeButton.addEventListener("click", () => {
     void startRun({ resume: true });
   }
 });
+
+applyProviderMode();
+autosizeComposer();
+void loadModelOptions();
+render();
 
 async function startRun(options: { resume: boolean }): Promise<void> {
   if (running) {
@@ -98,8 +180,28 @@ async function startRun(options: { resume: boolean }): Promise<void> {
   if (!options.resume) {
     runtime.reset();
     events = [];
+    eventTimestamps.clear();
     currentRunId = undefined;
     lastSeq = undefined;
+    smoothedMessages.clear();
+    introducedItemIds.clear();
+    detailsOpenOverride.clear();
+    runStartedAt = undefined;
+    runDurationMs = undefined;
+    runTotalTokens = undefined;
+    currentRunCaptured = false;
+    submittedPrompt = promptInput.value.trim();
+    submittedProvider = selectedProvider();
+    submittedModel = modelSelect.value;
+    submittedModelLabel = modelSelect.selectedOptions[0]?.textContent ?? submittedModel;
+    promptInput.value = "";
+    autosizeComposer();
+    newChatButton.hidden = false;
+  }
+
+  if (!options.resume && !submittedPrompt) {
+    render();
+    return;
   }
 
   running = true;
@@ -117,7 +219,29 @@ async function startRun(options: { resume: boolean }): Promise<void> {
       transportError = undefined;
       currentRunId = event.runId;
       lastSeq = event.seq;
-      events = [...events, event].slice(-80);
+      events = [...events, event].slice(-500);
+      eventTimestamps.set(event.seq, Date.now());
+      if (event.type === "run.started") {
+        runStartedAt = Date.now();
+      }
+      if (event.type === "run.finished") {
+        if ("usage" in event.payload && isRecord(event.payload.usage)) {
+          const usage = event.payload.usage;
+          if (typeof usage.totalTokens === "number") {
+            runTotalTokens = usage.totalTokens;
+          }
+        }
+        runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
+        // Only write successful turns to history — failed runs don't become provider context
+        captureRunToHistory();
+        submittedPrompt = undefined;
+        currentRunCaptured = true;
+      } else if (event.type === "run.error") {
+        runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
+        // Error: clear the active prompt but don't write partial output to history
+        submittedPrompt = undefined;
+        currentRunCaptured = true;
+      }
       runtime.dispatch(event);
     },
     onConnectionChange(nextConnection) {
@@ -142,13 +266,16 @@ async function startRun(options: { resume: boolean }): Promise<void> {
       body: JSON.stringify(options.resume
         ? { runId: currentRunId }
         : {
-          prompt: promptInput.value,
+          prompt: submittedPrompt,
+          provider: selectedProvider(),
           model: modelSelect.value,
-          reasoning: reasoningRequestPolicy(),
-          excludeReasoning: excludeReasoningInput.checked,
+          lmStudioBaseUrl: lmStudioBaseUrlInput.value,
           demoTool: demoToolInput.checked,
           demoArtifact: demoArtifactInput.checked,
           demoCapability: demoCapabilityInput.checked,
+          reasoning: reasoningRequestPolicy(),
+          excludeReasoning: excludeReasoningInput.checked,
+          messages: conversationHistory.length > 0 ? conversationHistory : undefined,
         }),
       signal: abortController.signal,
     });
@@ -190,76 +317,1068 @@ async function startRun(options: { resume: boolean }): Promise<void> {
   }
 }
 
-type ProviderStatusResponse = {
-  provider: "openrouter";
-  configured: boolean;
-  source: "server-env";
-};
-
-type ModelsResponse = {
-  provider: "openrouter";
-  source: "remote" | "fallback";
-  warning?: string;
-  models: ModelOption[];
-};
-
-type ModelOption = {
-  id: string;
-  name: string;
-  family: string;
-  contextLength: number;
-  maxOutputTokens: number;
-  capabilities?: string[];
-};
-
-async function loadProviderSettings(): Promise<void> {
-  await Promise.all([
-    loadProviderStatus(),
-    loadModels(),
-  ]);
-}
-
-async function loadProviderStatus(): Promise<void> {
-  try {
-    const status = await fetchJSON<ProviderStatusResponse>("/api/provider-status");
-    providerKeyStatus.dataset.state = status.configured ? "ok" : "warning";
-    providerKeyStatus.textContent = status.configured
-      ? "using OPENROUTER_API_KEY from server env"
-      : "missing OPENROUTER_API_KEY in server env";
-  } catch (error) {
-    providerKeyStatus.dataset.state = "warning";
-    providerKeyStatus.textContent = error instanceof Error
-      ? `provider status unavailable: ${error.message}`
-      : "provider status unavailable";
-  }
-}
-
-async function loadModels(): Promise<void> {
-  const previousValue = modelSelect.value || modelSelect.dataset.defaultModel || "";
-
-  try {
-    const response = await fetchJSON<ModelsResponse>("/api/models");
-    renderModelOptions(response.models, previousValue);
-    modelSourceStatus.dataset.state = response.source === "remote" ? "ok" : "warning";
-    modelSourceStatus.textContent = response.source === "remote"
-      ? "models synced from OpenRouter"
-      : `using fallback models${response.warning ? `: ${response.warning}` : ""}`;
-  } catch (error) {
-    modelSourceStatus.dataset.state = "warning";
-    modelSourceStatus.textContent = error instanceof Error
-      ? `model list unavailable: ${error.message}`
-      : "model list unavailable";
-  }
-}
-
-async function fetchJSON<T>(url: string): Promise<T> {
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
+function render(): void {
+  syncWorkbenchViewport();
+  const viewModel = createAgentUXViewModel(runtime.getState(), {
+    policy: {
+      reasoning: { show: "summary" },
+      error: { showDeveloperMessage: false, showRawError: false },
+    },
   });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+
+  connectionStatus.textContent = connectionLabel(connection);
+  connectionStatus.dataset.status = connection?.stall ? "stalled" : connection?.status ?? "idle";
+  runStatus.textContent = localRunStatusOverride ?? viewModel.status;
+  lastSeqNode.textContent = lastSeq === undefined ? "-" : String(lastSeq);
+  runIdNode.textContent = currentRunId ?? viewModel.runId ?? "-";
+  runButton.disabled = running;
+  stopButton.disabled = !running;
+  resumeButton.disabled = running || !currentRunId || lastSeq === undefined;
+
+  renderErrors(viewModel);
+  renderChat(viewModel);
+  renderCapabilityState(viewModel.capabilities);
+  renderEvents();
+  renderStreamRail(viewModel);
+  renderDiagnostic(viewModel);
+  renderDebugContext(viewModel);
+  renderEndpointReference();
+  stateLog.textContent = stableJSONStringify(runtime.getState());
+  viewModelLog.textContent = stableJSONStringify(viewModel);
+  eventLogEl.textContent = events.map((e) => stableJSONStringify(e)).join("\n\n");
+  transportLog.textContent = stableJSONStringify({
+    provider: submittedProvider ?? selectedProvider(),
+    selectedProvider: selectedProvider(),
+    model: submittedModel ?? modelSelect.value,
+    selectedModel: modelSelect.value,
+    modelLabel: submittedModelLabel ?? modelSelect.selectedOptions[0]?.textContent,
+    prompt: submittedPrompt,
+    connection,
+    transportError,
+    currentRunId,
+    lastSeq,
+    endpoint: selectedProvider() === "lmstudio"
+      ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
+      : "https://openrouter.ai/api/v1/chat/completions",
+  });
+}
+
+function syncWorkbenchViewport(): void {
+  if (window.matchMedia("(min-width: 1041px)").matches && (window.scrollX !== 0 || window.scrollY !== 0)) {
+    window.scrollTo(0, 0);
   }
-  return response.json() as Promise<T>;
+}
+
+function renderDebugContext(viewModel: AgentUXViewModel): void {
+  const requestedModel = submittedModel ?? modelSelect.value;
+  const providerModel = providerReportedModel();
+  const resolvedAlias = providerModel !== undefined && isResolvedModelAlias(requestedModel, providerModel);
+  const mismatch = providerModel !== undefined && providerModel !== requestedModel && !resolvedAlias;
+  debugContext.dataset.state = mismatch ? "warning" : resolvedAlias ? "resolved" : "idle";
+
+  const rows = [
+    ["Prompt", submittedPrompt ?? "-"],
+    ["Requested model", requestedModel || "-"],
+    ["Provider model", providerModel ?? "-"],
+    ["Run id", currentRunId ?? viewModel.runId ?? "-"],
+    ["Events", events.length === 0 ? "0" : `${events.length} retained / seq ${lastSeq ?? "-"}`],
+  ];
+
+  const heading = document.createElement("div");
+  heading.className = "debug-context-heading";
+  heading.textContent = mismatch
+    ? "Run context: model mismatch"
+    : resolvedAlias
+      ? "Run context: resolved model"
+      : "Run context";
+
+  const list = document.createElement("dl");
+  for (const [label, value] of rows) {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    detail.textContent = value;
+    list.append(term, detail);
+  }
+
+  debugContext.replaceChildren(heading, list);
+}
+
+function providerReportedModel(): string | undefined {
+  for (const event of events.slice().reverse()) {
+    if (event.type !== "run.finished" && event.type !== "run.started" && event.type !== "run.error") {
+      continue;
+    }
+    const metadata = "metadata" in event.payload ? event.payload.metadata : undefined;
+    if (!isRecord(metadata)) {
+      continue;
+    }
+    const provider = metadata.provider;
+    if (!isRecord(provider)) {
+      continue;
+    }
+    if (typeof provider.model === "string") {
+      return provider.model;
+    }
+  }
+  return undefined;
+}
+
+function isResolvedModelAlias(requestedModel: string, providerModel: string): boolean {
+  if (providerModel === requestedModel) return true;
+  if (!providerModel.startsWith(`${requestedModel}-`)) return false;
+  const suffix = providerModel.slice(requestedModel.length + 1);
+  return /^\d{8}$/.test(suffix);
+}
+
+function renderErrors(viewModel: AgentUXViewModel): void {
+  const messages = [
+    localError,
+    transportError ? `${transportError.code}: ${transportError.message}` : undefined,
+    ...viewModel.errors.map((error) => `${error.code}: ${error.message}`),
+  ].filter((message): message is string => Boolean(message));
+
+  errorArea.hidden = messages.length === 0;
+  errorArea.replaceChildren(...messages.map((message) => {
+    const node = document.createElement("div");
+    node.textContent = message;
+    return node;
+  }));
+}
+
+function renderChat(viewModel: AgentUXViewModel): void {
+  const nodes: HTMLElement[] = [];
+  const wasAtBottom = isChatAtBottom();
+  const hasStreamingOutput = viewModel.timeline.some((item) => item.kind === "message" && item.streaming);
+
+  // Past conversation turns (history from completed runs).
+  // When the last run is captured, defer its assistant bubble until after timeline items
+  // (reasoning, tools) so the visual order matches the temporal order: user → reasoning → text.
+  const historyLen = conversationHistory.length;
+  const lastTurnStart = currentRunCaptured && historyLen >= 2 ? historyLen - 2 : historyLen;
+  for (let i = 0; i < lastTurnStart; i += 2) {
+    const userMsg = conversationHistory[i];
+    const assistantMsg = conversationHistory[i + 1];
+    if (userMsg) nodes.push(historyUserBubble(userMsg.content));
+    if (assistantMsg) nodes.push(historyAssistantBubble(assistantMsg.content));
+  }
+  const lastUserMsg = currentRunCaptured && historyLen >= 2 ? conversationHistory[historyLen - 2] : undefined;
+  const lastAssistantMsg = currentRunCaptured && historyLen >= 2 ? conversationHistory[historyLen - 1] : undefined;
+  if (lastUserMsg) {
+    if (lastTurnStart > 0) nodes.push(turnSeparator());
+    nodes.push(historyUserBubble(lastUserMsg.content));
+  }
+
+  // Current in-flight turn
+  if (submittedPrompt) {
+    if (conversationHistory.length > 0) nodes.push(turnSeparator());
+    nodes.push(chatBubble("user", submittedPrompt, "You"));
+  }
+
+  for (const item of viewModel.timeline) {
+    // Skip text messages when already captured to history — prevents duplication
+    if (currentRunCaptured && item.kind === "message") continue;
+    if (item.kind === "message") {
+      nodes.push(withEnterAnimation(renderAssistantMessage(item), item.id));
+    } else if (item.kind === "reasoning") {
+      nodes.push(withEnterAnimation(renderReasoningCard(item), item.id));
+    } else if (item.kind === "tool") {
+      nodes.push(withEnterAnimation(renderToolCard(item), item.id));
+    } else if (item.kind === "artifact") {
+      nodes.push(withEnterAnimation(renderArtifactItem(item), item.id));
+    } else if (item.kind === "error") {
+      nodes.push(withEnterAnimation(renderErrorMessage(item), item.id));
+    }
+  }
+
+  // Render the last assistant bubble after timeline items (preserves reasoning-before-text order)
+  if (lastAssistantMsg) {
+    nodes.push(historyAssistantBubble(lastAssistantMsg.content));
+  }
+
+  if (localError && viewModel.errors.length === 0) {
+    nodes.push(chatBubble("error", localError, "Error"));
+  } else if (transportError && viewModel.errors.length === 0) {
+    nodes.push(chatBubble("error", `${transportError.code}: ${transportError.message}`, "Error"));
+  }
+
+  if (nodes.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "chat-empty";
+    empty.textContent = "Ask a question to watch provider chunks become Agent UX events.";
+    chatTranscript.replaceChildren(empty);
+    return;
+  }
+
+  chatTranscript.replaceChildren(...nodes);
+  if (wasAtBottom) {
+    scrollChatToLatest();
+  } else if (hasStreamingOutput) {
+    chatTranscript.append(jumpToLatestButton());
+  }
+}
+
+function renderAssistantMessage(item: Extract<AgentUXTimelineItem, { kind: "message" }>): HTMLElement {
+  const bubble = chatBubble("assistant", "", item.streaming ? "Assistant streaming" : "Assistant");
+  if (item.streaming) {
+    bubble.setAttribute("aria-live", "polite");
+    bubble.setAttribute("aria-atomic", "false");
+  }
+  const body = document.createElement("div");
+  body.className = "bubble-body md-body";
+  const smoothPlainText = item.segments.every((segment) => segment.kind === "text") && item.segments.length <= 1;
+  const visibleText = smoothPlainText ? smoothedTextForMessage(item) : item.text;
+
+  for (const segment of item.segments) {
+    if (segment.kind === "code") {
+      body.append(codeBlock(segment.text, segment.language, segment.stable, item.streaming));
+    } else {
+      const textContent = item.streaming && smoothPlainText ? visibleText : segment.text || item.text;
+      renderMarkdownInto(body, textContent);
+    }
+  }
+
+  if (item.segments.length === 0 && item.text) {
+    renderMarkdownInto(body, visibleText);
+  }
+
+  if (item.streaming) {
+    const caret = document.createElement("span");
+    caret.className = "streaming-caret";
+    body.append(caret);
+  }
+
+  bubble.append(body);
+  return bubble;
+}
+
+function isChatAtBottom(): boolean {
+  return chatTranscript.scrollHeight - chatTranscript.scrollTop - chatTranscript.clientHeight < 48;
+}
+
+function scrollChatToLatest(): void {
+  chatTranscript.scrollTop = chatTranscript.scrollHeight;
+  chatTranscript.querySelector(".jump-latest-btn")?.remove();
+}
+
+function jumpToLatestButton(): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "jump-latest-btn";
+  button.textContent = "Jump to latest";
+  button.addEventListener("click", scrollChatToLatest);
+  return button;
+}
+
+function smoothedTextForMessage(item: Extract<AgentUXTimelineItem, { kind: "message" }>): string {
+  if (!item.streaming) {
+    smoothedMessages.delete(item.id);
+    return item.text;
+  }
+
+  let state = smoothedMessages.get(item.id);
+  if (!state) {
+    state = { current: "", full: item.text };
+    smoothedMessages.set(item.id, state);
+  } else {
+    state.full = item.text;
+  }
+
+  if (state.current.length < state.full.length && smoothingFrame === undefined) {
+    smoothingFrame = window.requestAnimationFrame(() => {
+      smoothingFrame = undefined;
+      for (const s of smoothedMessages.values()) {
+        if (s.current.length > s.full.length) {
+          s.current = s.full;
+        } else if (s.current.length < s.full.length) {
+          const diff = s.full.length - s.current.length;
+          const step = diff > 400 ? 6 : diff > 100 ? 2 : 1;
+          s.current = s.full.slice(0, s.current.length + step);
+        }
+      }
+      render();
+    });
+  }
+
+  return state.current;
+}
+
+function codeBlock(text: string, language: string | undefined, stable: boolean, streaming: boolean): HTMLElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "agent-code-block";
+
+  const chrome = document.createElement("div");
+  chrome.className = "code-chrome";
+
+  const title = document.createElement("div");
+  title.className = "code-title";
+  title.append(codeDot(), codeDot(), codeDot());
+
+  const lang = document.createElement("span");
+  lang.className = "code-language";
+  lang.textContent = (language ?? "text").toUpperCase();
+  title.append(lang);
+  chrome.append(title);
+
+  if (streaming && !stable) {
+    const badge = document.createElement("span");
+    badge.className = "streaming-badge";
+    badge.textContent = "STREAMING";
+    chrome.append(badge);
+  }
+
+  const pre = document.createElement("pre");
+  pre.className = segmentClass(stable);
+  const code = document.createElement("code");
+  code.textContent = text;
+  pre.append(code);
+  wrapper.append(chrome, pre);
+  return wrapper;
+}
+
+function segmentClass(stable: boolean): string {
+  return stable ? "code stable" : "code streaming";
+}
+
+function codeDot(): HTMLElement {
+  const node = document.createElement("span");
+  node.className = "code-dot";
+  return node;
+}
+
+function chatBubble(role: "user" | "assistant" | "error", text: string, label: string): HTMLElement {
+  const article = document.createElement("article");
+  article.className = `chat-bubble ${role}`;
+
+  const meta = document.createElement("div");
+  meta.className = "bubble-meta";
+  meta.textContent = label;
+  article.append(meta);
+
+  if (text) {
+    const body = document.createElement("p");
+    body.textContent = text;
+    article.append(body);
+  }
+
+  return article;
+}
+
+function renderErrorMessage(item: Extract<AgentUXTimelineItem, { kind: "error" }>): HTMLElement {
+  return chatBubble("error", item.message, "Error");
+}
+
+function statusBubble(kind: "reasoning" | "tool" | "artifact" | "error", text: string): HTMLElement {
+  const node = document.createElement("div");
+  node.className = `event-bubble ${kind}`;
+  node.textContent = text;
+  return node;
+}
+
+function renderReasoningCard(item: Extract<AgentUXTimelineItem, { kind: "reasoning" }>): HTMLElement {
+  const card = stableDetails(item.id, item.open || item.status !== "done");
+  card.className = "agent-think-card";
+
+  const summary = document.createElement("summary");
+  const icon = document.createElement("span");
+  icon.className = `reasoning-icon ${item.status !== "done" ? "spinning" : "sparkle"}`;
+  icon.setAttribute("aria-hidden", "true");
+  const title = itemTitle(item.summary ?? item.label ?? "Reasoning");
+  if (item.status !== "done") {
+    title.classList.add("thinking-shimmer");
+  }
+  summary.append(icon, title, chevronEl());
+
+  const motionWrap = document.createElement("div");
+  motionWrap.className = "agent-disclosure-motion";
+  const body = document.createElement("div");
+  body.className = "think-body";
+  body.textContent = item.summary ?? "Public reasoning status only. Raw chain-of-thought is not rendered.";
+  motionWrap.append(body);
+
+  card.append(summary, motionWrap);
+  return card;
+}
+
+function renderToolCard(item: Extract<AgentUXTimelineItem, { kind: "tool" }>): HTMLElement {
+  const card = stableDetails(item.id, item.open || item.status === "awaiting_approval" || item.status === "running");
+  card.className = `tool-call-card ${toolTone(item.status)}`;
+
+  const summary = document.createElement("summary");
+  summary.append(statusDot(toolTone(item.status)), toolIcon(item.name), itemTitle(item.title));
+
+  const meta = document.createElement("span");
+  meta.className = "tool-meta";
+  meta.textContent = item.preview ?? item.status;
+  summary.append(meta);
+
+  if (item.status === "awaiting_approval") {
+    const badge = document.createElement("span");
+    badge.className = "approval-badge";
+    badge.textContent = "Awaiting approval";
+    summary.append(badge);
+  }
+
+  summary.append(chevronEl());
+
+  if (item.status === "awaiting_approval") {
+    const actions = document.createElement("div");
+    actions.className = "tool-approval-actions";
+    actions.append(toolApprovalButton(item.id, true), toolApprovalButton(item.id, false));
+    summary.append(actions);
+  }
+
+  const motionWrap = document.createElement("div");
+  motionWrap.className = "agent-disclosure-motion";
+  const body = document.createElement("div");
+  body.className = "tool-body";
+
+  body.append(toolStageBar(item));
+
+  if (item.approval?.prompt) {
+    const question = document.createElement("div");
+    question.className = "approval-question";
+    question.textContent = item.approval.prompt;
+    body.append(question);
+  }
+  if (item.args !== undefined || item.argsText !== undefined) {
+    body.append(detailBlock("ARGS", item.args ?? item.argsText));
+  }
+  if (item.result !== undefined) {
+    body.append(detailBlock("RESULT", item.result));
+  }
+  motionWrap.append(body);
+  card.append(summary, motionWrap);
+  return card;
+}
+
+function detailBlock(label: string, value: unknown): HTMLElement {
+  const block = document.createElement("div");
+  block.className = "detail-block";
+
+  const title = document.createElement("div");
+  title.className = "detail-label";
+  title.textContent = label;
+
+  const pre = document.createElement("pre");
+  pre.textContent = typeof value === "string" ? value : stableJSONStringify(value);
+
+  block.append(title, pre);
+  return block;
+}
+
+function statusDot(tone: string): HTMLElement {
+  const dot = document.createElement("span");
+  dot.className = `agent-status-dot ${tone}`;
+  return dot;
+}
+
+function itemTitle(text: string): HTMLElement {
+  const node = document.createElement("span");
+  node.className = "item-title";
+  node.textContent = text;
+  return node;
+}
+
+function reasoningTone(status: string): string {
+  return status === "done" ? "success" : status === "error" ? "danger" : "active";
+}
+
+function toolTone(status: string): string {
+  if (status === "error") return "danger";
+  if (status === "awaiting_approval") return "warning";
+  if (status === "success") return "success";
+  return "active";
+}
+
+function stableDetails(itemId: string, defaultOpen: boolean): HTMLDetailsElement {
+  const card = document.createElement("details");
+  const override = detailsOpenOverride.get(itemId);
+  card.open = override !== undefined ? override : defaultOpen;
+  card.addEventListener("toggle", () => {
+    detailsOpenOverride.set(itemId, card.open);
+  });
+  return card;
+}
+
+function chevronEl(): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "card-chevron";
+  span.setAttribute("aria-hidden", "true");
+  return span;
+}
+
+function toolIcon(name: string): HTMLElement {
+  const icon = document.createElement("span");
+  icon.className = "tool-icon";
+  const normalized = name.toLowerCase();
+  const kind = /web|http|fetch|browse|url/.test(normalized)
+    ? "web"
+    : /file|read|write|edit|patch/.test(normalized)
+      ? "file"
+      : /shell|exec|bash|cmd|terminal/.test(normalized)
+        ? "sh"
+        : "tool";
+  icon.dataset.kind = kind;
+  icon.textContent = kind;
+  return icon;
+}
+
+function renderEvents(): void {
+  if (events.length === 0) {
+    eventStream.className = "event-stream empty-state";
+    eventStream.textContent = "No canonical events yet.";
+    return;
+  }
+
+  const shouldAutoscroll = eventAutoscroll.checked;
+  const wasAtBottom = eventStream.scrollHeight - eventStream.scrollTop - eventStream.clientHeight < 32;
+
+  eventStream.className = "event-stream";
+
+  const table = document.createElement("table");
+  table.className = "event-table";
+  const thead = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const col of ["Seq", "Time", "Kind", "Src", "Summary"]) {
+    const th = document.createElement("th");
+    th.textContent = col;
+    headerRow.append(th);
+  }
+  thead.append(headerRow);
+  table.append(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const group of groupEvents(events)) {
+    const firstEvent = group.events[0];
+    if (!firstEvent) continue;
+
+    const tr = document.createElement("tr");
+    tr.className = "event-table-row";
+    tr.dataset.eventType = group.type;
+
+    const seqTd = document.createElement("td");
+    seqTd.className = "event-td-seq";
+    seqTd.textContent = group.events.length > 1
+      ? `${firstEvent.seq}–${group.events.at(-1)?.seq}`
+      : String(firstEvent.seq);
+
+    const timeTd = document.createElement("td");
+    timeTd.className = "event-td-time";
+    const ts = eventTimestamps.get(firstEvent.seq);
+    timeTd.textContent = ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3 }) : "-";
+
+    const kindTd = document.createElement("td");
+    kindTd.className = "event-td-kind";
+    const kindDot = document.createElement("span");
+    kindDot.className = `event-kind-dot event-kind-${eventKindCategory(group.type)}`;
+    const kindLabel = document.createElement("span");
+    kindLabel.textContent = group.events.length > 1 ? `${group.type} ×${group.events.length}` : group.type;
+    kindTd.append(kindDot, kindLabel);
+
+    const srcTd = document.createElement("td");
+    srcTd.className = "event-td-src";
+    srcTd.textContent = eventSource(group.type);
+
+    const summaryTd = document.createElement("td");
+    summaryTd.className = "event-td-summary";
+    summaryTd.textContent = groupSummary(group);
+
+    tr.append(seqTd, timeTd, kindTd, srcTd, summaryTd);
+
+    const detailTr = document.createElement("tr");
+    detailTr.className = "event-detail-row";
+    detailTr.hidden = true;
+    const detailTd = document.createElement("td");
+    detailTd.colSpan = 5;
+    const detailPre = document.createElement("pre");
+    detailPre.className = "event-detail";
+    detailPre.textContent = stableJSONStringify(group.events.length === 1 ? group.events[0] : group.events);
+    detailTd.append(detailPre);
+    detailTr.append(detailTd);
+
+    tr.addEventListener("click", () => {
+      detailTr.hidden = !detailTr.hidden;
+      tr.dataset.expanded = detailTr.hidden ? "false" : "true";
+    });
+
+    tbody.append(tr, detailTr);
+  }
+  table.append(tbody);
+  eventStream.replaceChildren(table);
+
+  if (shouldAutoscroll && wasAtBottom) {
+    eventStream.scrollTop = eventStream.scrollHeight;
+  }
+}
+
+type EventGroup = {
+  type: string;
+  events: AgentUXEvent[];
+};
+
+function groupEvents(input: AgentUXEvent[]): EventGroup[] {
+  const groups: EventGroup[] = [];
+
+  for (const event of input) {
+    const previous = groups.at(-1);
+    if (previous && shouldCoalesceEvent(previous.type, event.type)) {
+      previous.events.push(event);
+    } else {
+      groups.push({ type: event.type, events: [event] });
+    }
+  }
+
+  return groups;
+}
+
+function shouldCoalesceEvent(previousType: string, nextType: string): boolean {
+  if (previousType !== nextType) {
+    return false;
+  }
+  return nextType === "text.delta" ||
+    nextType === "tool.call.args.delta" ||
+    nextType === "artifact.delta" ||
+    nextType === "heartbeat";
+}
+
+function groupSummary(group: EventGroup): string {
+  if (group.events.length === 1) {
+    return eventSummary(group.events[0] as AgentUXEvent);
+  }
+
+  if (group.type === "text.delta") {
+    const text = group.events
+      .map((event) => "delta" in event.payload ? String(event.payload.delta) : "")
+      .join("");
+    return `${group.events.length} deltas, ${text.length} chars`;
+  }
+
+  return `${group.events.length} events`;
+}
+
+function renderStreamRail(viewModel: AgentUXViewModel): void {
+  const hasEvents = events.length > 0;
+  const hasText = viewModel.visibleMessages.length > 0;
+  const stages = {
+    provider: hasEvents || running,
+    adapter: events.some((event) => event.type !== "heartbeat"),
+    event: hasEvents,
+    runtime: viewModel.status !== "idle",
+    render: hasText || viewModel.timeline.length > 0,
+  };
+
+  for (const chip of document.querySelectorAll<HTMLElement>(".stream-chip")) {
+    const stage = chip.dataset.stage as keyof typeof stages | undefined;
+    chip.dataset.active = stage && stages[stage] ? "true" : "false";
+  }
+}
+
+function renderDiagnostic(viewModel: AgentUXViewModel): void {
+  if (localError || transportError) {
+    diagnosticSummary.textContent = "Transport or local UI stream failed before the SDK reached a stable terminal state.";
+    diagnosticSummary.dataset.state = "error";
+    return;
+  }
+
+  if (viewModel.errors.length > 0) {
+    diagnosticSummary.textContent = `LLM/provider surfaced ${viewModel.errors[0].code}; SDK preserved it as run.error.`;
+    diagnosticSummary.dataset.state = "error";
+    return;
+  }
+
+  if (viewModel.status === "finished") {
+    diagnosticSummary.textContent = "SDK event stream reached finished; runtime and render-core agree on the final UI state.";
+    diagnosticSummary.dataset.state = "ok";
+    return;
+  }
+
+  if (connection?.stall) {
+    diagnosticSummary.textContent = `${connection.stall.kind} stall detected at the transport layer.`;
+    diagnosticSummary.dataset.state = "warning";
+    return;
+  }
+
+  diagnosticSummary.textContent = running
+    ? "Provider stream is active; events should advance through adapter, runtime, and renderer."
+    : "Waiting for a run.";
+  diagnosticSummary.dataset.state = running ? "pending" : "idle";
+}
+
+function renderEndpointReference(): void {
+  const provider = selectedProvider();
+  const rows = provider === "lmstudio"
+    ? [
+      ["GET", "/v1/models", "OpenAI-compatible model list"],
+      ["POST", "/v1/chat/completions", "OpenAI-compatible streaming chat"],
+      ["GET", "/api/v1/models", "LM Studio API model list"],
+      ["POST", "/api/v1/chat", "LM Studio API chat"],
+      ["POST", "/api/v1/models/load", "LM Studio API model load"],
+    ]
+    : [
+      ["GET", "/api/v1/models", "OpenRouter model catalog"],
+      ["POST", "/api/v1/chat/completions", "OpenRouter streaming chat"],
+    ];
+
+  endpointList.replaceChildren(...rows.map(([method, path, note]) => {
+    const row = document.createElement("div");
+    row.className = "endpoint-row";
+    row.append(
+      endpointPart("method", method),
+      endpointPart("path", path),
+      endpointPart("note", note),
+    );
+    return row;
+  }));
+}
+
+function endpointPart(className: string, text: string): HTMLElement {
+  const node = document.createElement("span");
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function eventSummary(event: AgentUXEvent): string {
+  if (event.type === "text.delta" && "delta" in event.payload) {
+    return String(event.payload.delta);
+  }
+  if ("code" in event.payload) {
+    return String(event.payload.code);
+  }
+  if ("metadata" in event.payload) {
+    return "metadata";
+  }
+  return JSON.stringify(event.payload).slice(0, 120);
+}
+
+function eventKindCategory(type: string): string {
+  if (type.startsWith("run.")) return "run";
+  if (type.startsWith("text.")) return "text";
+  if (type.startsWith("tool.")) return "tool";
+  if (type.startsWith("reasoning.")) return "reasoning";
+  if (type.startsWith("artifact.")) return "artifact";
+  if (type === "heartbeat") return "heartbeat";
+  return "other";
+}
+
+function eventSource(type: string): string {
+  return type === "text.delta" || type === "tool.call.args.delta" ? "LLM" : "SDK";
+}
+
+function withEnterAnimation(el: HTMLElement, id: string): HTMLElement {
+  if (!introducedItemIds.has(id)) {
+    el.classList.add("item-enter");
+    introducedItemIds.add(id);
+  }
+  return el;
+}
+
+function captureRunToHistory(): void {
+  if (!submittedPrompt) return;
+  const vm = createAgentUXViewModel(runtime.getState(), {
+    policy: { reasoning: { show: "summary" }, error: { showDeveloperMessage: false, showRawError: false } },
+  });
+  const textParts = vm.timeline
+    .filter((item): item is Extract<AgentUXTimelineItem, { kind: "message" }> => item.kind === "message")
+    .map((item) => item.text);
+  const assistantContent = textParts.join("\n\n").trim();
+  if (assistantContent) {
+    conversationHistory.push({ role: "user", content: submittedPrompt });
+    conversationHistory.push({ role: "assistant", content: assistantContent });
+    if (conversationHistory.length > 40) {
+      conversationHistory = conversationHistory.slice(-40);
+    }
+  }
+}
+
+function clearConversation(): void {
+  // Abort any in-flight stream first so its onEvent callbacks don't repopulate cleared state
+  abortController?.abort();
+  running = false;
+  conversationHistory = [];
+  introducedItemIds.clear();
+  smoothedMessages.clear();
+  detailsOpenOverride.clear();
+  runtime.reset();
+  events = [];
+  eventTimestamps.clear();
+  currentRunId = undefined;
+  lastSeq = undefined;
+  runStartedAt = undefined;
+  runDurationMs = undefined;
+  runTotalTokens = undefined;
+  currentRunCaptured = false;
+  submittedPrompt = undefined;
+  submittedProvider = undefined;
+  submittedModel = undefined;
+  submittedModelLabel = undefined;
+  localError = undefined;
+  transportError = undefined;
+  localRunStatusOverride = undefined;
+  connection = undefined;
+  newChatButton.hidden = true;
+  render();
+}
+
+function downloadEventsJSONL(): void {
+  const lines = events.map((e) => JSON.stringify(e)).join("\n");
+  const blob = new Blob([lines], { type: "application/jsonl" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `agent-ux-events-${Date.now()}.jsonl`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function historyUserBubble(content: string): HTMLElement {
+  const article = document.createElement("article");
+  article.className = "chat-bubble user history";
+  const meta = document.createElement("div");
+  meta.className = "bubble-meta";
+  meta.textContent = "You";
+  const body = document.createElement("p");
+  body.textContent = content;
+  article.append(meta, body);
+  return article;
+}
+
+function historyAssistantBubble(content: string): HTMLElement {
+  const article = document.createElement("article");
+  article.className = "chat-bubble assistant history";
+  const meta = document.createElement("div");
+  meta.className = "bubble-meta";
+  meta.textContent = "Assistant";
+  const body = document.createElement("div");
+  body.className = "bubble-body md-body";
+  renderMarkdownInto(body, content);
+  article.append(meta, body);
+  return article;
+}
+
+function turnSeparator(): HTMLElement {
+  const sep = document.createElement("div");
+  sep.className = "turn-separator";
+  sep.setAttribute("aria-hidden", "true");
+  return sep;
+}
+
+function runStatusBar(runId: string, durationMs: number | undefined, tokenCount: number | undefined): HTMLElement {
+  const bar = document.createElement("div");
+  bar.className = "run-status-bar";
+  const idSpan = document.createElement("span");
+  idSpan.className = "run-status-id";
+  idSpan.textContent = runId.slice(-16);
+  bar.append(idSpan);
+  const completedSpan = document.createElement("span");
+  completedSpan.textContent = "Completed";
+  bar.append(completedSpan);
+  if (durationMs !== undefined) {
+    const durSpan = document.createElement("span");
+    durSpan.textContent = `${(durationMs / 1000).toFixed(1)}s`;
+    bar.append(durSpan);
+  }
+  if (tokenCount !== undefined) {
+    const tokSpan = document.createElement("span");
+    tokSpan.textContent = `${tokenCount} tokens`;
+    bar.append(tokSpan);
+  }
+  return bar;
+}
+
+function toolStageBar(item: Extract<AgentUXTimelineItem, { kind: "tool" }>): HTMLElement {
+  const stages: { status: string; label: string }[] = [
+    { status: "started", label: "Started" },
+    { status: "awaiting_approval", label: "Awaiting approval" },
+    { status: "running", label: "Executing" },
+    { status: "success", label: "Completed" },
+  ];
+
+  const statusOrder = ["started", "args_streaming", "awaiting_approval", "running", "success", "error", "aborted"];
+  const currentIdx = statusOrder.indexOf(item.status);
+  const stageStatusOrder = stages.map((s) => statusOrder.indexOf(s.status));
+
+  const bar = document.createElement("div");
+  bar.className = "tool-stage-bar";
+
+  for (let i = 0; i < stages.length; i++) {
+    const stage = stages[i];
+    if (!stage) continue;
+    const stageIdx = stageStatusOrder[i] ?? 0;
+    const isCurrent = item.status === stage.status || (item.status === "args_streaming" && stage.status === "started");
+    const isDone = currentIdx >= stageIdx && !isCurrent;
+    const isError = item.status === "error" && stageIdx <= currentIdx;
+
+    const dot = document.createElement("span");
+    dot.className = `stage-dot ${isDone || isCurrent ? "active" : ""} ${isCurrent ? "current" : ""} ${isError ? "error" : ""}`;
+
+    const label = document.createElement("span");
+    label.className = "stage-label";
+    label.textContent = stage.label;
+
+    const step = document.createElement("div");
+    step.className = "stage-step";
+    step.append(dot, label);
+    bar.append(step);
+
+    if (i < stages.length - 1) {
+      const line = document.createElement("div");
+      line.className = `stage-line ${isDone ? "done" : ""}`;
+      bar.append(line);
+    }
+  }
+
+  return bar;
+}
+
+function renderMarkdownBubble(text: string): HTMLElement {
+  const article = document.createElement("article");
+  article.className = "chat-bubble assistant";
+  const meta = document.createElement("div");
+  meta.className = "bubble-meta";
+  meta.textContent = "Assistant";
+  const body = document.createElement("div");
+  body.className = "bubble-body md-body";
+  renderMarkdownInto(body, text);
+  article.append(meta, body);
+  return article;
+}
+
+function renderMarkdownInto(container: HTMLElement, text: string): void {
+  const lines = text.split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line || line.trim() === "") { i++; continue; }
+
+    const hm = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (hm) {
+      const level = hm[1].length as 1 | 2 | 3;
+      const el = document.createElement(`h${level}` as "h1" | "h2" | "h3");
+      el.className = "md-heading";
+      el.append(...inlineMarkdown(hm[2]));
+      container.append(el);
+      i++; continue;
+    }
+
+    if (/^\s*[-*]\s+/.test(line)) {
+      const ul = document.createElement("ul");
+      ul.className = "md-list";
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i] ?? "")) {
+        const li = document.createElement("li");
+        li.append(...inlineMarkdown((lines[i] ?? "").replace(/^\s*[-*]\s+/, "")));
+        ul.append(li);
+        i++;
+      }
+      container.append(ul);
+      continue;
+    }
+
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const ol = document.createElement("ol");
+      ol.className = "md-list";
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i] ?? "")) {
+        const li = document.createElement("li");
+        li.append(...inlineMarkdown((lines[i] ?? "").replace(/^\s*\d+\.\s+/, "")));
+        ol.append(li);
+        i++;
+      }
+      container.append(ol);
+      continue;
+    }
+
+    let para = line;
+    i++;
+    while (i < lines.length) {
+      const next = lines[i] ?? "";
+      if (next.trim() === "" || /^(#{1,3}|\s*[-*]\s+|\s*\d+\.)/.test(next)) break;
+      para += " " + next;
+      i++;
+    }
+    const p = document.createElement("p");
+    p.className = "md-para";
+    p.append(...inlineMarkdown(para));
+    container.append(p);
+  }
+}
+
+function inlineMarkdown(text: string): (HTMLElement | Text)[] {
+  const nodes: (HTMLElement | Text)[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "*" && text[i + 1] === "*") {
+      const end = text.indexOf("**", i + 2);
+      if (end > -1) {
+        const s = document.createElement("strong");
+        s.textContent = text.slice(i + 2, end);
+        nodes.push(s); i = end + 2; continue;
+      }
+    }
+    if (text[i] === "*") {
+      const end = text.indexOf("*", i + 1);
+      if (end > -1) {
+        const s = document.createElement("em");
+        s.textContent = text.slice(i + 1, end);
+        nodes.push(s); i = end + 1; continue;
+      }
+    }
+    if (text[i] === "`") {
+      const end = text.indexOf("`", i + 1);
+      if (end > -1) {
+        const s = document.createElement("code");
+        s.className = "md-code";
+        s.textContent = text.slice(i + 1, end);
+        nodes.push(s); i = end + 1; continue;
+      }
+    }
+    let next = text.length;
+    for (let j = i + 1; j < text.length; j++) {
+      const c = text[j];
+      if (c === "*" || c === "`") { next = j; break; }
+    }
+    nodes.push(document.createTextNode(text.slice(i, next)));
+    i = next;
+  }
+  return nodes;
+}
+
+async function loadModelOptions(): Promise<void> {
+  if (selectedProvider() === "lmstudio") {
+    renderModelOptions([{
+      id: "local-model",
+      name: "Loaded LM Studio model",
+      family: "LM Studio",
+      contextLength: 32768,
+      maxOutputTokens: 4096,
+      capabilities: ["openai-compatible"],
+    }], "local-model");
+    return;
+  }
+
+  await loadOpenRouterModels();
+}
+
+async function loadOpenRouterModels(): Promise<void> {
+  const preferred = modelSelect.value || modelSelect.dataset.defaultModel || "";
+
+  try {
+    const [_status, response] = await Promise.all([
+      fetchJSON<ProviderStatusResponse>("/api/provider-status"),
+      fetchJSON<ModelsResponse>("/api/models"),
+    ]);
+    renderModelOptions(response.models, preferred);
+  } catch {
+    renderModelOptions([{
+      id: modelSelect.dataset.defaultModel ?? "deepseek/deepseek-v4-flash",
+      name: "DeepSeek V4 Flash",
+      family: "DeepSeek",
+      contextLength: 64000,
+      maxOutputTokens: 8192,
+    }], preferred);
+  }
 }
 
 function renderModelOptions(models: ModelOption[], preferredModel: string): void {
@@ -274,162 +1393,108 @@ function renderModelOptions(models: ModelOption[], preferredModel: string): void
     grouped.set(model.family, familyModels);
   }
 
-  const nextChildren: HTMLElement[] = [];
+  const nodes: HTMLElement[] = [];
   for (const [family, familyModels] of grouped) {
     const group = document.createElement("optgroup");
     group.label = family;
     for (const model of familyModels) {
       const option = document.createElement("option");
       option.value = model.id;
-      option.textContent = modelLabel(model);
-      option.title = modelTitle(model);
+      option.textContent = `${model.name} (${model.id})`;
       group.append(option);
     }
-    nextChildren.push(group);
+    nodes.push(group);
   }
 
-  modelSelect.replaceChildren(...nextChildren);
+  modelSelect.replaceChildren(...nodes);
   const values = new Set(models.map((model) => model.id));
   modelSelect.value = values.has(preferredModel) ? preferredModel : models[0]?.id ?? "";
 }
 
-function modelLabel(model: ModelOption): string {
-  return `${model.name} (${model.id})`;
-}
-
-function modelTitle(model: ModelOption): string {
-  const context = formatTokenLimit(model.contextLength);
-  const output = model.maxOutputTokens > 0 ? formatTokenLimit(model.maxOutputTokens) : "unknown";
-  return `context ${context}; output ${output}`;
-}
-
-function formatTokenLimit(value: number): string {
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(1)}M`;
+async function fetchJSON<T>(url: string): Promise<T> {
+  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
   }
-  if (value >= 1_000) {
-    return `${Math.round(value / 1_000)}K`;
-  }
-  return String(value);
+  return response.json() as Promise<T>;
 }
 
-function updateReasoningBudgetState(): void {
-  reasoningBudgetInput.disabled = reasoningModeInput.value !== "budget";
-}
-
-function reasoningRequestPolicy():
-  | { mode: "auto" }
-  | { mode: "off" }
-  | { mode: "effort"; effort: "low" | "medium" | "high" }
-  | { mode: "budget"; budget: { maxReasoningTokens: number } } {
-  switch (reasoningModeInput.value) {
-    case "off":
-      return { mode: "off" };
-    case "low":
-    case "medium":
-    case "high":
-      return { mode: "effort", effort: reasoningModeInput.value };
-    case "budget":
-      return {
-        mode: "budget",
-        budget: { maxReasoningTokens: positiveIntegerValue(reasoningBudgetInput.value, 512) },
-      };
-    case "auto":
-    default:
-      return { mode: "auto" };
+function applyProviderMode(): void {
+  const lmStudio = selectedProvider() === "lmstudio";
+  lmStudioBaseUrlInput.disabled = !lmStudio;
+  lmStudioUrlField.hidden = !lmStudio;
+  demoToolInput.disabled = lmStudio;
+  const reasoningModeField = document.getElementById("reasoning-mode-field");
+  const excludeReasoningField = document.getElementById("exclude-reasoning-field");
+  if (reasoningModeField) reasoningModeField.hidden = lmStudio;
+  if (excludeReasoningField) (excludeReasoningField as HTMLElement).hidden = lmStudio;
+  if (lmStudio) {
+    demoToolInput.checked = false;
   }
 }
 
-function positiveIntegerValue(value: string, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function render(): void {
-  const viewModel = createAgentUXViewModel(runtime.getState(), {
-    policy: {
-      reasoning: { show: "summary" },
-      error: { showDeveloperMessage: false, showRawError: false },
-    },
-  });
-
-  connectionStatus.textContent = connectionLabel(connection);
-  connectionStatus.dataset.status = connection?.status ?? "idle";
-  runStatus.textContent = localRunStatusOverride ?? viewModel.status;
-  lastSeqNode.textContent = lastSeq === undefined ? "-" : String(lastSeq);
-  runIdNode.textContent = currentRunId ?? viewModel.runId ?? "-";
-
-  runButton.disabled = running;
-  stopButton.disabled = !running;
-  resumeButton.disabled = running || !currentRunId || lastSeq === undefined;
-
-  renderErrors(viewModel.errors);
-  renderTimeline(viewModel.timeline);
-  renderSideState(viewModel.timeline, viewModel.capabilities);
-  eventLog.textContent = events.map((event) => JSON.stringify(event, null, 2)).join("\n\n");
-}
-
-function renderErrors(errors: ReturnType<typeof createAgentUXViewModel>["errors"]): void {
-  const messages = [
-    localError,
-    transportError ? `${transportError.code}: ${transportError.message}` : undefined,
-    ...errors.map((error) => error.message),
-  ].filter((message): message is string => Boolean(message));
-
-  errorArea.hidden = messages.length === 0;
-  errorArea.replaceChildren(...messages.map((message) => {
-    const node = document.createElement("div");
-    node.textContent = message;
-    return node;
-  }));
-}
-
-function renderTimeline(items: AgentUXTimelineItem[]): void {
-  const renderableItems = items.filter((item) => item.kind === "message" || item.kind === "artifact");
-  if (renderableItems.length === 0) {
-    timelineNode.className = "timeline empty";
-    timelineNode.textContent = "No timeline items";
-    return;
+function selectDebugTab(name: string): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-debug-tab]")) {
+    button.setAttribute("aria-pressed", button.dataset.debugTab === name ? "true" : "false");
   }
 
-  timelineNode.className = "timeline";
-  timelineNode.replaceChildren(...renderableItems.map(renderTimelineItem));
+  for (const panel of document.querySelectorAll<HTMLElement>("[data-panel]")) {
+    panel.hidden = panel.dataset.panel !== name;
+  }
 }
 
-function renderTimelineItem(
-  item: Extract<AgentUXTimelineItem, { kind: "message" | "artifact" }>,
-): HTMLElement {
-  return item.kind === "message" ? renderMessageItem(item) : renderArtifactItem(item);
+function selectedProvider(): ProviderId {
+  return providerSelect.value === "lmstudio" ? "lmstudio" : "openrouter";
 }
 
-function renderMessageItem(item: Extract<AgentUXTimelineItem, { kind: "message" }>): HTMLElement {
-  const article = document.createElement("article");
-  article.className = "message";
-  if (item.streaming) {
-    article.dataset.streaming = "true";
+function autosizeComposer(): void {
+  promptInput.style.height = "auto";
+  const nextHeight = Math.min(promptInput.scrollHeight, maxComposerHeight);
+  promptInput.style.height = `${nextHeight}px`;
+  promptInput.style.overflowY = promptInput.scrollHeight > maxComposerHeight ? "auto" : "hidden";
+}
+
+function connectionLabel(value: AgentUXConnectionState | undefined): string {
+  if (!value) {
+    return "Idle";
   }
+  return value.stall ? `${value.status}: ${value.stall.kind}` : value.status;
+}
 
-  const meta = document.createElement("div");
-  meta.className = "message-meta";
-  meta.textContent = item.streaming ? "Assistant streaming" : "Assistant";
-  article.append(meta);
+function artifactActionKey(artifactId: string, actionId: string): string {
+  return `artifact:${artifactId}:${actionId}`;
+}
 
-  for (const segment of item.segments) {
-    if (segment.kind === "code") {
-      const pre = document.createElement("pre");
-      pre.className = segment.stable ? "code stable" : "code streaming";
-      const code = document.createElement("code");
-      code.textContent = segment.text;
-      pre.append(code);
-      article.append(pre);
-    } else {
-      const paragraph = document.createElement("p");
-      paragraph.textContent = segment.text || item.text;
-      article.append(paragraph);
-    }
+async function submitArtifactAction(artifactId: string, actionId: string, value?: unknown): Promise<void> {
+  const pendingKey = artifactActionKey(artifactId, actionId);
+  if (pendingClientActions.has(pendingKey)) return;
+  localError = undefined;
+  pendingClientActions.add(pendingKey);
+  render();
+
+  const clientEvent = agentUXClientEventBuilders.artifactActionSubmitted({
+    id: `client_evt_${crypto.randomUUID()}`,
+    clientId,
+    clientSeq: nextClientSeq(),
+    ts: Date.now(),
+    target: { kind: "artifact", id: artifactId },
+    correlationId: `corr_${crypto.randomUUID()}`,
+  }, { actionId, value });
+
+  try {
+    const response = await fetch("/api/client-events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(clientEvent),
+    });
+    if (!response.ok) throw new Error(`Client event returned HTTP ${response.status}.`);
+    if (!running && currentRunId) await startRun({ resume: true });
+  } catch (error) {
+    localError = error instanceof Error ? error.message : "Unknown client event error.";
+  } finally {
+    pendingClientActions.delete(pendingKey);
+    render();
   }
-
-  return article;
 }
 
 function renderArtifactItem(item: Extract<AgentUXTimelineItem, { kind: "artifact" }>): HTMLElement {
@@ -437,12 +1502,12 @@ function renderArtifactItem(item: Extract<AgentUXTimelineItem, { kind: "artifact
   article.className = "artifact-card";
 
   const meta = document.createElement("div");
-  meta.className = "message-meta";
-  meta.textContent = `${item.artifactKind} artifact - ${item.status}`;
+  meta.className = "bubble-meta";
+  meta.textContent = `${item.artifactKind} artifact · ${item.status}`;
   article.append(meta);
 
   if (item.title) {
-    const title = document.createElement("h2");
+    const title = document.createElement("h3");
     title.className = "artifact-title";
     title.textContent = item.title;
     article.append(title);
@@ -450,7 +1515,6 @@ function renderArtifactItem(item: Extract<AgentUXTimelineItem, { kind: "artifact
 
   if (item.artifactKind !== "ui" || !item.data) {
     const body = document.createElement("p");
-    body.className = "artifact-fallback";
     body.textContent = item.content ?? item.uri ?? "Artifact content is not inline-renderable.";
     article.append(body);
     return article;
@@ -471,39 +1535,28 @@ function renderUIArtifact(artifactId: string, artifact: AgentUXUIArtifact): HTML
   }
 }
 
-function renderMarkdownArtifact(
-  artifactId: string,
-  artifact: Extract<AgentUXUIArtifact, { kind: "markdown" }>,
-): HTMLElement {
+function renderMarkdownArtifact(artifactId: string, artifact: Extract<AgentUXUIArtifact, { kind: "markdown" }>): HTMLElement {
   const section = document.createElement("section");
   section.className = "ui-artifact";
-
   const body = document.createElement("div");
   body.className = "artifact-markdown";
   body.textContent = artifact.markdown;
   section.append(body);
-
   appendArtifactActions(section, artifactId, artifact.actions);
   return section;
 }
 
-function renderCardArtifact(
-  artifactId: string,
-  artifact: Extract<AgentUXUIArtifact, { kind: "card" }>,
-): HTMLElement {
+function renderCardArtifact(artifactId: string, artifact: Extract<AgentUXUIArtifact, { kind: "card" }>): HTMLElement {
   const section = document.createElement("section");
   section.className = "ui-artifact";
-
   const title = document.createElement("h3");
   title.textContent = artifact.title;
   section.append(title);
-
   if (artifact.body) {
     const body = document.createElement("p");
     body.textContent = artifact.body;
     section.append(body);
   }
-
   if (artifact.fields && artifact.fields.length > 0) {
     const list = document.createElement("dl");
     list.className = "artifact-fields";
@@ -516,69 +1569,52 @@ function renderCardArtifact(
     }
     section.append(list);
   }
-
   appendArtifactActions(section, artifactId, artifact.actions);
   return section;
 }
 
-function renderFormArtifact(
-  artifactId: string,
-  artifact: Extract<AgentUXUIArtifact, { kind: "form" }>,
-): HTMLElement {
+function renderFormArtifact(artifactId: string, artifact: Extract<AgentUXUIArtifact, { kind: "form" }>): HTMLElement {
   const formNode = document.createElement("form");
   formNode.className = "ui-artifact artifact-form";
-
   if (artifact.title) {
     const title = document.createElement("h3");
     title.textContent = artifact.title;
     formNode.append(title);
   }
-
   if (artifact.description) {
-    const description = document.createElement("p");
-    description.textContent = artifact.description;
-    formNode.append(description);
+    const desc = document.createElement("p");
+    desc.textContent = artifact.description;
+    formNode.append(desc);
   }
-
   for (const field of artifact.fields) {
     formNode.append(renderArtifactFormField(field));
   }
-
   const actionKey = artifactActionKey(artifactId, artifact.submitAction.actionId);
-  const submit = artifactActionButton(artifactId, artifact.submitAction);
+  const submit = document.createElement("button");
   submit.type = "submit";
+  submit.textContent = artifact.submitAction.label;
+  submit.dataset.intent = artifact.submitAction.intent ?? "primary";
   submit.disabled = pendingClientActions.has(actionKey);
   formNode.append(submit);
-
   formNode.addEventListener("submit", (event) => {
     event.preventDefault();
-    void submitArtifactAction(artifactId, artifact.submitAction.actionId, collectArtifactFormValue(
-      formNode,
-      artifact.fields,
-    ));
+    void submitArtifactAction(artifactId, artifact.submitAction.actionId, collectArtifactFormValue(formNode, artifact.fields));
   });
-
   return formNode;
 }
 
 function renderArtifactFormField(field: AgentUXUIFormField): HTMLElement {
   const label = document.createElement("label");
   label.className = field.type === "boolean" ? "artifact-checkbox" : "artifact-field";
-
   const text = document.createElement("span");
   text.textContent = field.label;
-
   const input = createArtifactFieldControl(field);
-  if (field.required) {
-    input.required = true;
-  }
-
+  if (field.required) (input as HTMLInputElement).required = true;
   if (field.type === "boolean") {
     label.append(input, text);
   } else {
     label.append(text, input);
   }
-
   return label;
 }
 
@@ -589,20 +1625,18 @@ function createArtifactFieldControl(field: AgentUXUIFormField): HTMLInputElement
     textarea.value = typeof field.defaultValue === "string" ? field.defaultValue : "";
     return textarea;
   }
-
   if (field.type === "select") {
     const select = document.createElement("select");
     select.name = field.name;
     for (const option of field.options ?? []) {
-      const optionNode = document.createElement("option");
-      optionNode.value = String(option.value);
-      optionNode.textContent = option.label;
-      optionNode.selected = option.value === field.defaultValue;
-      select.append(optionNode);
+      const opt = document.createElement("option");
+      opt.value = String(option.value);
+      opt.textContent = option.label;
+      opt.selected = option.value === field.defaultValue;
+      select.append(opt);
     }
     return select;
   }
-
   const input = document.createElement("input");
   input.name = field.name;
   input.type = field.type === "boolean" ? "checkbox" : field.type;
@@ -614,40 +1648,25 @@ function createArtifactFieldControl(field: AgentUXUIFormField): HTMLInputElement
   return input;
 }
 
-function appendArtifactActions(
-  section: HTMLElement,
-  artifactId: string,
-  actions: AgentUXUIAction[] | undefined,
-): void {
-  if (!actions || actions.length === 0) {
-    return;
-  }
-
+function appendArtifactActions(section: HTMLElement, artifactId: string, actions: AgentUXUIAction[] | undefined): void {
+  if (!actions || actions.length === 0) return;
   const row = document.createElement("div");
   row.className = "artifact-actions";
-  row.append(...actions.map((action) => artifactActionButton(artifactId, action)));
+  row.append(...actions.map((action) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = action.label;
+    button.dataset.intent = action.intent ?? "secondary";
+    button.disabled = pendingClientActions.has(artifactActionKey(artifactId, action.actionId));
+    button.addEventListener("click", () => void submitArtifactAction(artifactId, action.actionId));
+    return button;
+  }));
   section.append(row);
 }
 
-function artifactActionButton(artifactId: string, action: AgentUXUIAction): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = action.label;
-  button.dataset.intent = action.intent ?? "secondary";
-  button.disabled = pendingClientActions.has(artifactActionKey(artifactId, action.actionId));
-  button.addEventListener("click", () => {
-    void submitArtifactAction(artifactId, action.actionId);
-  });
-  return button;
-}
-
-function collectArtifactFormValue(
-  formNode: HTMLFormElement,
-  fields: AgentUXUIFormField[],
-): Record<string, unknown> {
+function collectArtifactFormValue(formNode: HTMLFormElement, fields: AgentUXUIFormField[]): Record<string, unknown> {
   const data = new FormData(formNode);
   const value: Record<string, unknown> = {};
-
   for (const field of fields) {
     if (field.type === "boolean") {
       value[field.name] = data.has(field.name);
@@ -658,141 +1677,44 @@ function collectArtifactFormValue(
       value[field.name] = data.get(field.name) ?? "";
     }
   }
-
   return value;
 }
 
 function formatArtifactValue(value: unknown): string {
-  if (typeof value === "string") {
-    return value;
-  }
-
-  if (value === null || typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-
+  if (typeof value === "string") return value;
+  if (value === null || typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);
 }
 
-function renderSideState(
-  items: AgentUXTimelineItem[],
-  capabilities: AgentUXCapabilityTrayItem[],
-): void {
-  const reasoning = items.filter((item) => item.kind === "reasoning");
-  const tools = items.filter((item) => item.kind === "tool");
-  const artifacts = items.filter((item) => item.kind === "artifact");
-
-  reasoningState.textContent = reasoning.length === 0
-    ? "No public reasoning state"
-    : reasoning.map((item) => `${item.status}: ${item.summary ?? item.label ?? item.id}`).join("\n");
-  renderToolState(tools);
-  artifactState.textContent = artifacts.length === 0
-    ? "No artifacts"
-    : artifacts.map((item) => `${item.title ?? item.id}: ${item.status}`).join("\n");
-  renderCapabilityState(capabilities);
+function getOrCreateClientId(): string {
+  const existing = window.localStorage.getItem("agent-ux-client-id");
+  if (existing) return existing;
+  const next = `client_${crypto.randomUUID()}`;
+  window.localStorage.setItem("agent-ux-client-id", next);
+  return next;
 }
 
-function renderToolState(tools: Extract<AgentUXTimelineItem, { kind: "tool" }>[]): void {
-  if (tools.length === 0) {
-    toolState.className = "empty-state";
-    toolState.textContent = "No tool calls";
-    return;
-  }
-
-  toolState.className = "tool-list";
-  toolState.replaceChildren(...tools.map((item) => {
-    const card = document.createElement("div");
-    card.className = "tool-card";
-
-    const summary = document.createElement("div");
-    summary.className = "tool-summary";
-    summary.textContent = `${item.title}: ${item.status}${item.preview ? ` - ${item.preview}` : ""}`;
-    card.append(summary);
-
-    if (item.status === "awaiting_approval") {
-      const prompt = document.createElement("div");
-      prompt.className = "tool-approval-prompt";
-      prompt.textContent = item.approval?.prompt ?? "Tool call is waiting for approval.";
-      card.append(prompt);
-
-      const row = document.createElement("div");
-      row.className = "tool-actions";
-      row.append(
-        toolApprovalButton(item.id, true),
-        toolApprovalButton(item.id, false),
-      );
-      card.append(row);
-    }
-
-    return card;
-  }));
+function nextClientSeq(): number {
+  clientSeq += 1;
+  window.localStorage.setItem("agent-ux-client-seq", String(clientSeq));
+  return clientSeq;
 }
 
 function toolApprovalButton(toolCallId: string, approved: boolean): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
+  button.className = approved ? "tool-approve-btn" : "tool-deny-btn";
   button.textContent = approved ? "Approve" : "Deny";
   button.disabled = pendingClientActions.has(toolCallId);
-  button.addEventListener("click", () => {
+  button.addEventListener("click", (e) => {
+    e.stopPropagation();
     void submitToolApproval(toolCallId, approved);
   });
   return button;
 }
 
-function renderCapabilityState(capabilities: AgentUXCapabilityTrayItem[]): void {
-  if (capabilities.length === 0) {
-    capabilityState.className = "empty-state";
-    capabilityState.textContent = "No capabilities";
-    return;
-  }
-
-  capabilityState.className = "capability-list";
-  capabilityState.replaceChildren(...capabilities.map((item) => {
-    const card = document.createElement("div");
-    card.className = "capability-card";
-    card.dataset.status = item.status;
-
-    const summary = document.createElement("div");
-    summary.className = "capability-summary";
-    summary.textContent = `${item.title}: ${item.status}`;
-    card.append(summary);
-
-    const detailText = item.reason ?? item.detachedMessage ?? item.description;
-    if (detailText) {
-      const detail = document.createElement("div");
-      detail.className = "capability-detail";
-      detail.textContent = detailText;
-      card.append(detail);
-    }
-
-    if (item.status === "suggested") {
-      const row = document.createElement("div");
-      row.className = "capability-actions";
-      row.append(capabilityAttachButton(item.id));
-      card.append(row);
-    }
-
-    return card;
-  }));
-}
-
-function capabilityAttachButton(capabilityId: string): HTMLButtonElement {
-  const pendingKey = capabilityActionKey(capabilityId);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = "Attach";
-  button.disabled = pendingClientActions.has(pendingKey);
-  button.addEventListener("click", () => {
-    void submitCapabilityAttach(capabilityId);
-  });
-  return button;
-}
-
 async function submitToolApproval(toolCallId: string, approved: boolean): Promise<void> {
-  if (pendingClientActions.has(toolCallId)) {
-    return;
-  }
-
+  if (pendingClientActions.has(toolCallId)) return;
   localError = undefined;
   pendingClientActions.add(toolCallId);
   render();
@@ -804,26 +1726,16 @@ async function submitToolApproval(toolCallId: string, approved: boolean): Promis
     ts: Date.now(),
     target: { kind: "tool", id: toolCallId },
     correlationId: `corr_${crypto.randomUUID()}`,
-  }, {
-    approved,
-  });
+  }, { approved });
 
   try {
     const response = await fetch("/api/client-events", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(clientEvent),
     });
-
-    if (!response.ok) {
-      throw new Error(`Client event returned HTTP ${response.status}.`);
-    }
-
-    if (!running && currentRunId) {
-      await startRun({ resume: true });
-    }
+    if (!response.ok) throw new Error(`Client event returned HTTP ${response.status}.`);
+    if (!running && currentRunId) await startRun({ resume: true });
   } catch (error) {
     pendingClientActions.delete(toolCallId);
     localError = error instanceof Error ? error.message : "Unknown client event error.";
@@ -834,11 +1746,8 @@ async function submitToolApproval(toolCallId: string, approved: boolean): Promis
 }
 
 async function submitCapabilityAttach(capabilityId: string): Promise<void> {
-  const pendingKey = capabilityActionKey(capabilityId);
-  if (pendingClientActions.has(pendingKey)) {
-    return;
-  }
-
+  const pendingKey = `capability:${capabilityId}:attach`;
+  if (pendingClientActions.has(pendingKey)) return;
   localError = undefined;
   pendingClientActions.add(pendingKey);
   render();
@@ -855,19 +1764,11 @@ async function submitCapabilityAttach(capabilityId: string): Promise<void> {
   try {
     const response = await fetch("/api/client-events", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(clientEvent),
     });
-
-    if (!response.ok) {
-      throw new Error(`Client event returned HTTP ${response.status}.`);
-    }
-
-    if (!running && currentRunId) {
-      await startRun({ resume: true });
-    }
+    if (!response.ok) throw new Error(`Client event returned HTTP ${response.status}.`);
+    if (!running && currentRunId) await startRun({ resume: true });
   } catch (error) {
     localError = error instanceof Error ? error.message : "Unknown client event error.";
   } finally {
@@ -876,87 +1777,89 @@ async function submitCapabilityAttach(capabilityId: string): Promise<void> {
   }
 }
 
-async function submitArtifactAction(
-  artifactId: string,
-  actionId: string,
-  value?: unknown,
-): Promise<void> {
-  const pendingKey = artifactActionKey(artifactId, actionId);
-  if (pendingClientActions.has(pendingKey)) {
+function renderCapabilityState(capabilities: AgentUXCapabilityTrayItem[]): void {
+  if (capabilities.length === 0) {
+    capabilityStateEl.className = "capability-list empty-state";
+    capabilityStateEl.textContent = "No capabilities";
     return;
   }
 
-  localError = undefined;
-  pendingClientActions.add(pendingKey);
-  render();
+  capabilityStateEl.className = "capability-list";
+  capabilityStateEl.replaceChildren(...capabilities.map((cap) => {
+    const card = document.createElement("div");
+    card.className = "capability-card";
+    card.dataset.status = cap.status;
 
-  const clientEvent = agentUXClientEventBuilders.artifactActionSubmitted({
-    id: `client_evt_${crypto.randomUUID()}`,
-    clientId,
-    clientSeq: nextClientSeq(),
-    ts: Date.now(),
-    target: { kind: "artifact", id: artifactId },
-    correlationId: `corr_${crypto.randomUUID()}`,
-  }, {
-    actionId,
-    value,
-  });
+    const header = document.createElement("div");
+    header.className = "capability-header";
 
-  try {
-    const response = await fetch("/api/client-events", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(clientEvent),
-    });
+    const title = document.createElement("strong");
+    title.textContent = `${cap.title}: ${cap.status}`;
 
-    if (!response.ok) {
-      throw new Error(`Client event returned HTTP ${response.status}.`);
+    header.append(title);
+
+    if (cap.status === "suggested") {
+      const attachBtn = document.createElement("button");
+      attachBtn.type = "button";
+      attachBtn.textContent = "Attach";
+      attachBtn.disabled = pendingClientActions.has(`capability:${cap.id}:attach`);
+      attachBtn.addEventListener("click", () => void submitCapabilityAttach(cap.id));
+      header.append(attachBtn);
     }
-  } catch (error) {
-    localError = error instanceof Error ? error.message : "Unknown client event error.";
-  } finally {
-    pendingClientActions.delete(pendingKey);
-    render();
+
+    card.append(header);
+
+    const detailText = cap.detachedMessage ?? cap.reason ?? cap.description;
+    if (detailText) {
+      const desc = document.createElement("p");
+      desc.textContent = detailText;
+      card.append(desc);
+    }
+
+    return card;
+  }));
+}
+
+function updateReasoningBudgetState(): void {
+  const isBudget = reasoningModeInput.value === "budget";
+  reasoningBudgetInput.disabled = !isBudget;
+  reasoningBudgetField.hidden = !isBudget;
+}
+
+function reasoningRequestPolicy():
+  | { mode: "auto" }
+  | { mode: "off" }
+  | { mode: "effort"; effort: "low" | "medium" | "high" }
+  | { mode: "budget"; budget: { maxReasoningTokens: number } } {
+  switch (reasoningModeInput.value) {
+    case "off": return { mode: "off" };
+    case "low":
+    case "medium":
+    case "high": return { mode: "effort", effort: reasoningModeInput.value };
+    case "budget": return { mode: "budget", budget: { maxReasoningTokens: positiveIntegerValue(reasoningBudgetInput.value, 512) } };
+    default: return { mode: "auto" };
   }
 }
 
-function artifactActionKey(artifactId: string, actionId: string): string {
-  return `artifact:${artifactId}:${actionId}`;
+function positiveIntegerValue(value: string, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function capabilityActionKey(capabilityId: string): string {
-  return `capability:${capabilityId}:attach`;
-}
-
-function getOrCreateClientId(): string {
-  const existing = window.localStorage.getItem("agent-ux-client-id");
-  if (existing) {
-    return existing;
+function stableJSONStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
   }
-
-  const next = `client_${crypto.randomUUID()}`;
-  window.localStorage.setItem("agent-ux-client-id", next);
-  return next;
 }
 
-function nextClientSeq(): number {
-  clientSeq += 1;
-  window.localStorage.setItem("agent-ux-client-seq", String(clientSeq));
-  return clientSeq;
+function trimTrailingSlash(value: string): string {
+  return value.trim().replace(/\/+$/, "");
 }
 
-function connectionLabel(value: AgentUXConnectionState | undefined): string {
-  if (!value) {
-    return "Idle";
-  }
-
-  if (value.stall) {
-    return `${value.status}: ${value.stall.kind}`;
-  }
-
-  return value.status;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function byId<T extends HTMLElement>(id: string): T {

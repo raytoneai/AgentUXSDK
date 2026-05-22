@@ -152,20 +152,15 @@ describe("openrouter-webui example", () => {
     expect(isOpenRouterApiPath("/src/main.ts")).toBe(false);
   });
 
-  it("keeps the original page and adds an independent UI/UX test workbench entry", () => {
+  it("uses index.html as the Agent UX Workbench entry point", () => {
     const indexHtml = readFileSync(resolve(exampleRoot, "index.html"), "utf8");
-    const workbenchHtmlPath = resolve(exampleRoot, "uiux-test.html");
 
+    expect(indexHtml).toContain("Agent UX Workbench");
+    expect(indexHtml).toContain('id="chat-transcript"');
+    expect(indexHtml).toContain('id="event-stream"');
+    expect(indexHtml).toContain('id="diagnostic-summary"');
     expect(indexHtml).toContain('/src/main.ts"');
-    expect(indexHtml).not.toContain('/src/uiux-test.ts"');
-    expect(existsSync(workbenchHtmlPath)).toBe(true);
-
-    const workbenchHtml = readFileSync(workbenchHtmlPath, "utf8");
-    expect(workbenchHtml).toContain("Agent UX Workbench");
-    expect(workbenchHtml).toContain('id="chat-transcript"');
-    expect(workbenchHtml).toContain('id="event-stream"');
-    expect(workbenchHtml).toContain('id="diagnostic-summary"');
-    expect(workbenchHtml).toContain('/src/uiux-test.ts"');
+    expect(existsSync(resolve(exampleRoot, "uiux-test.html"))).toBe(false);
   });
 
   it("reports OpenRouter provider status from server env without exposing the key", async () => {
@@ -1230,12 +1225,12 @@ describe("openrouter-webui example", () => {
       `);
 
       await browser.waitForExpression(`
-        Array.from(document.querySelectorAll("#tool-state button"))
+        Array.from(document.querySelectorAll(".tool-approve-btn"))
           .some((button) => button.textContent === "Approve")
       `);
       await browser.evaluate(`
         (() => {
-          const approve = Array.from(document.querySelectorAll("#tool-state button"))
+          const approve = Array.from(document.querySelectorAll(".tool-approve-btn"))
             .find((button) => button.textContent === "Approve");
           if (!(approve instanceof HTMLButtonElement)) {
             throw new Error("Approve button was not found.");
@@ -1253,8 +1248,8 @@ describe("openrouter-webui example", () => {
         (() => {
           const state = {
             runStatus: document.querySelector("#run-status")?.textContent,
-            timelineText: document.querySelector("#timeline")?.textContent,
-            toolText: document.querySelector("#tool-state")?.textContent,
+            timelineText: document.querySelector("#chat-transcript")?.textContent,
+            toolText: document.querySelector("#chat-transcript")?.textContent,
             errorText: document.querySelector("#error-area")?.textContent,
           };
           return state.timelineText?.includes(${JSON.stringify(finalToolContinuationAnswer)})
@@ -1265,7 +1260,7 @@ describe("openrouter-webui example", () => {
 
       expect(finalState.runStatus).toBe("finished");
       expect(finalState.timelineText).toContain(finalToolContinuationAnswer);
-      expect(finalState.toolText).toContain("lookup_agent_ux_note: success");
+      expect(finalState.toolText).toContain("lookup_agent_ux_note");
       expect(finalState.errorText).toBe("");
       expect(requestBodies).toHaveLength(2);
       expect(requestBodies[0]).toMatchObject({
@@ -1366,17 +1361,14 @@ describe("openrouter-webui example", () => {
       await browser.open(server.url);
 
       const loaded = await browser.waitForExpression<{
-        keyStatus: string | null;
         options: string[];
       }>(`
         (() => {
           const select = document.querySelector("#model-select");
-          const keyStatus = document.querySelector("#provider-key-status");
-          if (!(select instanceof HTMLSelectElement) || !keyStatus) return false;
+          if (!(select instanceof HTMLSelectElement)) return false;
           const options = Array.from(select.options).map((option) => option.value);
-          return options.includes("openai/gpt-4o") &&
-            keyStatus.textContent?.includes("using OPENROUTER_API_KEY")
-            ? { keyStatus: keyStatus.textContent, options }
+          return options.includes("openai/gpt-4o")
+            ? { options }
             : false;
         })()
       `, 10_000);
@@ -1399,7 +1391,6 @@ describe("openrouter-webui example", () => {
         document.querySelector("#run-status")?.textContent === "finished"
       `, 10_000);
 
-      expect(loaded.keyStatus).toContain("using OPENROUTER_API_KEY from server env");
       expect(loaded.options).toContain(DEFAULT_OPENROUTER_MODEL);
       expect(modelFetches).toBe(1);
       expect(chatRequests[0]).toMatchObject({
@@ -1448,7 +1439,7 @@ describe("openrouter-webui example", () => {
     try {
       server = await startOpenRouterExampleServer();
       browser = await ChromiumE2ESession.launch(browserE2EExecutable);
-      await browser.open(new URL("uiux-test.html", server.url).href);
+      await browser.open(server.url);
 
       const loaded = await browser.waitForExpression<{
         title: string | null;
