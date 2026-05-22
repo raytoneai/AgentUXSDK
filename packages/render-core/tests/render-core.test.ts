@@ -725,6 +725,87 @@ describe("Agent UX render-core view model", () => {
     });
   });
 
+  it("omits usage and contextWindow when the run has not reported them", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), { title: "No usage" }),
+    ]);
+
+    const viewModel = createAgentUXViewModel(state);
+
+    expect(viewModel.usage).toBeUndefined();
+    expect(viewModel.contextWindow).toBeUndefined();
+  });
+
+  it("forwards run.usage onto the view model when run.finished carries usage", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), { title: "Usage" }),
+      agentUXEventBuilders.runFinished(meta(2), {
+        usage: {
+          inputTokens: 100,
+          outputTokens: 50,
+          reasoningTokens: 20,
+          cachedInputTokens: 30,
+          totalTokens: 150,
+          cost: 0.012,
+          currency: "USD",
+        },
+      }),
+    ]);
+
+    const viewModel = createAgentUXViewModel(state);
+
+    expect(viewModel.usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 50,
+      reasoningTokens: 20,
+      cachedInputTokens: 30,
+      totalTokens: 150,
+      cost: 0.012,
+      currency: "USD",
+    });
+  });
+
+  it("derives contextWindow + utilization from heartbeat context", () => {
+    const fullState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), { title: "Heartbeat" }),
+      agentUXEventBuilders.heartbeat(meta(2), {
+        serverTime: 1760000030002,
+        context: { tokenEstimate: 4000, contextWindow: 16000 },
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(fullState).contextWindow).toEqual({
+      tokenEstimate: 4000,
+      contextWindow: 16000,
+      utilization: 0.25,
+    });
+
+    const partialState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.heartbeat(meta(2), {
+        serverTime: 1760000030002,
+        context: { tokenEstimate: 4000 },
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(partialState).contextWindow).toEqual({
+      tokenEstimate: 4000,
+    });
+
+    const zeroWindowState = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.heartbeat(meta(2), {
+        serverTime: 1760000030002,
+        context: { tokenEstimate: 4000, contextWindow: 0 },
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(zeroWindowState).contextWindow).toEqual({
+      tokenEstimate: 4000,
+      contextWindow: 0,
+    });
+  });
+
   it("keeps render-core independent from transport, provider adapters, and UI frameworks", () => {
     const packageJsonPath = fileURLToPath(new URL("../package.json", import.meta.url));
     const indexPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));

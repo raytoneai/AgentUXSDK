@@ -149,6 +149,72 @@ describe("Anthropic adapter", () => {
     });
   });
 
+  it("maps Anthropic cache token usage into provider-neutral cachedInputTokens", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      anthropicAdapter.toAgentUXEvents(
+        loadFixture("anthropic-messages-live-text.chunks.jsonl"),
+        {
+          runId: "run_anthropic_cache",
+          now: () => 1760000080000,
+        },
+      ),
+    );
+
+    const finished = events.find((event) => event.type === "run.finished");
+    expect(finished?.payload).toMatchObject({
+      usage: {
+        inputTokens: 34,
+        outputTokens: 32,
+        cachedInputTokens: 0,
+        totalTokens: 66,
+      },
+    });
+  });
+
+  it("aggregates Anthropic uncached + cache_creation + cache_read into canonical inputTokens", async () => {
+    // Anthropic reports cache_creation_input_tokens / cache_read_input_tokens
+    // as buckets that are NOT counted inside input_tokens. The canonical Agent
+    // UX inputTokens must sum all three; cachedInputTokens carries the cached
+    // subset; totalTokens derives from the canonical input + output.
+    const chunks = [
+      {
+        type: "message_start",
+        message: {
+          id: "msg_cache_nonzero",
+          model: "claude-haiku-4-5-20251001",
+          usage: {
+            input_tokens: 100,
+            cache_creation_input_tokens: 200,
+            cache_read_input_tokens: 300,
+          },
+        },
+      },
+      {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn" },
+        usage: { output_tokens: 50 },
+      },
+      { type: "message_stop" },
+    ];
+
+    const events = await collectAgentUXAdapterEvents(
+      anthropicAdapter.toAgentUXEvents(chunks, {
+        runId: "run_anthropic_cache_nonzero",
+        now: () => 1760000080000,
+      }),
+    );
+
+    const finished = events.find((event) => event.type === "run.finished");
+    expect(finished?.payload).toMatchObject({
+      usage: {
+        inputTokens: 600,
+        outputTokens: 50,
+        cachedInputTokens: 500,
+        totalTokens: 650,
+      },
+    });
+  });
+
   it("normalizes provider errors into safe run.error events", async () => {
     const events = await collectAgentUXAdapterEvents(
       anthropicAdapter.toAgentUXEvents(loadFixture("anthropic-messages-error.chunks.jsonl"), {

@@ -1,6 +1,8 @@
 import {
   validateAgentUXUIArtifact,
+  type AgentUXHeartbeatContext,
   type AgentUXUIArtifact,
+  type AgentUXUsage,
   type AgentUXVisibility,
 } from "@agent-ux/protocol";
 import type {
@@ -218,6 +220,12 @@ export type AgentUXCapabilityTrayItem = {
   updatedAt: number;
 };
 
+export type AgentUXContextWindowView = {
+  tokenEstimate?: number;
+  contextWindow?: number;
+  utilization?: number;
+};
+
 export type AgentUXViewModel = {
   runId?: string;
   title?: string;
@@ -229,6 +237,8 @@ export type AgentUXViewModel = {
   visibleMessages: AgentUXMessageTimelineItem[];
   activeTools: AgentUXToolTimelineItem[];
   errors: AgentUXErrorTimelineItem[];
+  usage?: AgentUXUsage;
+  contextWindow?: AgentUXContextWindowView;
   connection?: AgentUXConnectionView;
 };
 
@@ -309,7 +319,7 @@ export function createAgentUXViewModel(
   ];
   const timeline = stripOrder(timelineItems.sort(compareTimelineItems));
 
-  return {
+  const viewModel: AgentUXViewModel = {
     runId: run.runId,
     title: run.title,
     status: toViewModelStatus(run),
@@ -322,6 +332,44 @@ export function createAgentUXViewModel(
     errors: stripOrder(errorItems.sort(compareTimelineItems)),
     connection: state.connection,
   };
+
+  if (run.usage !== undefined) {
+    viewModel.usage = run.usage;
+  }
+
+  const contextWindow = toContextWindowView(run.heartbeatContext);
+  if (contextWindow !== undefined) {
+    viewModel.contextWindow = contextWindow;
+  }
+
+  return viewModel;
+}
+
+function toContextWindowView(
+  heartbeat: AgentUXHeartbeatContext | undefined,
+): AgentUXContextWindowView | undefined {
+  if (heartbeat === undefined) {
+    return undefined;
+  }
+  const { tokenEstimate, contextWindow } = heartbeat;
+  if (tokenEstimate === undefined && contextWindow === undefined) {
+    return undefined;
+  }
+  const view: AgentUXContextWindowView = {};
+  if (tokenEstimate !== undefined) {
+    view.tokenEstimate = tokenEstimate;
+  }
+  if (contextWindow !== undefined) {
+    view.contextWindow = contextWindow;
+  }
+  if (
+    typeof tokenEstimate === "number"
+    && typeof contextWindow === "number"
+    && contextWindow > 0
+  ) {
+    view.utilization = tokenEstimate / contextWindow;
+  }
+  return view;
 }
 
 export function resolveAgentUXRenderPolicy(

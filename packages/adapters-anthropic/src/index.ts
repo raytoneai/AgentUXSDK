@@ -161,6 +161,8 @@ export async function* toAnthropicNormalizedAdapterChunks(
   let model: string | undefined;
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
+  let cacheCreationInputTokens: number | undefined;
+  let cacheReadInputTokens: number | undefined;
   let stopReason: string | undefined;
 
   const mergeUsage = (usage: AnthropicUsage | undefined) => {
@@ -169,6 +171,12 @@ export async function* toAnthropicNormalizedAdapterChunks(
     }
     if (usage?.output_tokens !== undefined) {
       outputTokens = usage.output_tokens;
+    }
+    if (usage?.cache_creation_input_tokens !== undefined) {
+      cacheCreationInputTokens = usage.cache_creation_input_tokens;
+    }
+    if (usage?.cache_read_input_tokens !== undefined) {
+      cacheReadInputTokens = usage.cache_read_input_tokens;
     }
   };
 
@@ -242,6 +250,8 @@ export async function* toAnthropicNormalizedAdapterChunks(
           payload: runFinishedPayload({
             inputTokens,
             outputTokens,
+            cacheCreationInputTokens,
+            cacheReadInputTokens,
             stopReason,
           }),
         };
@@ -508,6 +518,8 @@ function runStartedPayload(
 function runFinishedPayload(input: {
   inputTokens: number | undefined;
   outputTokens: number | undefined;
+  cacheCreationInputTokens: number | undefined;
+  cacheReadInputTokens: number | undefined;
   stopReason: string | undefined;
 }): Extract<AgentUXNormalizedAdapterChunk, { type: "run.finished" }>["payload"] {
   const payload: Extract<
@@ -518,10 +530,23 @@ function runFinishedPayload(input: {
       provider: providerFinishedMetadata(input.stopReason),
     },
   };
+  // Anthropic's `input_tokens` field is uncached input only; cache_creation and
+  // cache_read buckets are reported separately. The canonical inputTokens must
+  // aggregate all three so totalTokens reflects the real input footprint, with
+  // cachedInputTokens carrying the cached subset.
+  const canonicalInputTokens = totalInputTokens(
+    input.inputTokens,
+    input.cacheCreationInputTokens,
+    input.cacheReadInputTokens,
+  );
   const usage = usageFromTokenCounts({
-    inputTokens: input.inputTokens,
+    inputTokens: canonicalInputTokens,
     outputTokens: input.outputTokens,
-    totalTokens: totalTokens(input.inputTokens, input.outputTokens),
+    cachedInputTokens: cachedInputTokens(
+      input.cacheCreationInputTokens,
+      input.cacheReadInputTokens,
+    ),
+    totalTokens: totalTokens(canonicalInputTokens, input.outputTokens),
   });
 
   if (Object.keys(usage).length > 0) {
@@ -529,6 +554,31 @@ function runFinishedPayload(input: {
   }
 
   return payload;
+}
+
+function totalInputTokens(
+  uncachedInputTokens: number | undefined,
+  cacheCreationInputTokens: number | undefined,
+  cacheReadInputTokens: number | undefined,
+): number | undefined {
+  if (uncachedInputTokens === undefined) {
+    return undefined;
+  }
+  return (
+    uncachedInputTokens
+    + (cacheCreationInputTokens ?? 0)
+    + (cacheReadInputTokens ?? 0)
+  );
+}
+
+function cachedInputTokens(
+  cacheCreationInputTokens: number | undefined,
+  cacheReadInputTokens: number | undefined,
+): number | undefined {
+  if (cacheCreationInputTokens === undefined && cacheReadInputTokens === undefined) {
+    return undefined;
+  }
+  return (cacheCreationInputTokens ?? 0) + (cacheReadInputTokens ?? 0);
 }
 
 function providerFinishedMetadata(stopReason: string | undefined): Record<string, unknown> {

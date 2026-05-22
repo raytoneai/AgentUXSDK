@@ -89,6 +89,7 @@ const lastSeqNode = byId<HTMLElement>("last-seq");
 const runIdNode = byId<HTMLElement>("run-id");
 const diagnosticSummary = byId<HTMLElement>("diagnostic-summary");
 const debugContext = byId<HTMLElement>("debug-context");
+const usagePanel = byId<HTMLElement>("usage-panel");
 const endpointList = byId<HTMLElement>("endpoint-list");
 const errorArea = byId<HTMLElement>("error-area");
 const chatTranscript = byId<HTMLElement>("chat-transcript");
@@ -136,7 +137,6 @@ const detailsOpenOverride = new Map<string, boolean>();
 const eventTimestamps = new Map<number, number>();
 let runStartedAt: number | undefined;
 let runDurationMs: number | undefined;
-let runTotalTokens: number | undefined;
 let runProviderModel: string | undefined;
 
 runtime.subscribe(render);
@@ -224,7 +224,6 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     detailsOpenOverride.clear();
     runStartedAt = undefined;
     runDurationMs = undefined;
-    runTotalTokens = undefined;
     runProviderModel = undefined;
     currentRunCaptured = false;
     resetSidecarLogs();
@@ -268,12 +267,6 @@ async function startRun(options: { resume: boolean }): Promise<void> {
         runStartedAt = Date.now();
       }
       if (event.type === "run.finished") {
-        if ("usage" in event.payload && isRecord(event.payload.usage)) {
-          const usage = event.payload.usage;
-          if (typeof usage.totalTokens === "number") {
-            runTotalTokens = usage.totalTokens;
-          }
-        }
         runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
         captureRunToHistory();
         submittedPrompt = undefined;
@@ -396,6 +389,7 @@ function render(): void {
   renderStreamRail(viewModel);
   renderDiagnostic(viewModel);
   renderDebugContext(viewModel);
+  renderUsage(viewModel);
   renderEndpointReference();
   stateLog.textContent = stableJSONStringify(runtime.getState());
   viewModelLog.textContent = stableJSONStringify(viewModel);
@@ -470,6 +464,84 @@ function renderDebugContext(viewModel: AgentUXViewModel): void {
   }
 
   debugContext.replaceChildren(heading, list);
+}
+
+function renderUsage(viewModel: AgentUXViewModel): void {
+  const usage = viewModel.usage;
+  if (usage === undefined) {
+    usagePanel.hidden = true;
+    usagePanel.replaceChildren();
+    return;
+  }
+  const ctx = viewModel.contextWindow;
+  const rows: Array<[string, string]> = [];
+
+  if (usage?.inputTokens !== undefined) {
+    rows.push(["Input tokens", formatTokenCount(usage.inputTokens)]);
+  }
+  if (usage?.outputTokens !== undefined) {
+    rows.push(["Output tokens", formatTokenCount(usage.outputTokens)]);
+  }
+  if (usage?.reasoningTokens !== undefined) {
+    rows.push(["Reasoning tokens", formatTokenCount(usage.reasoningTokens)]);
+  }
+  if (usage?.cachedInputTokens !== undefined) {
+    rows.push(["Cached input tokens", formatTokenCount(usage.cachedInputTokens)]);
+  }
+  if (usage?.totalTokens !== undefined) {
+    rows.push(["Total tokens", formatTokenCount(usage.totalTokens)]);
+  }
+  if (usage?.cost !== undefined) {
+    rows.push(["Cost", formatCost(usage.cost, usage.currency)]);
+  }
+  if (usage?.webSearchRequests !== undefined) {
+    rows.push(["Web search requests", formatTokenCount(usage.webSearchRequests)]);
+  }
+  if (ctx?.utilization !== undefined) {
+    rows.push(["Context utilization", `${(ctx.utilization * 100).toFixed(1)}%`]);
+  }
+
+  if (rows.length === 0) {
+    usagePanel.hidden = true;
+    usagePanel.replaceChildren();
+    return;
+  }
+
+  usagePanel.hidden = false;
+  const heading = document.createElement("div");
+  heading.className = "debug-context-heading";
+  heading.textContent = "Token usage";
+
+  const list = document.createElement("dl");
+  for (const [label, value] of rows) {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    detail.textContent = value;
+    list.append(term, detail);
+  }
+
+  usagePanel.replaceChildren(heading, list);
+}
+
+function formatTokenCount(value: number): string {
+  return value.toLocaleString("en-US");
+}
+
+function formatCost(value: number, currency: string | undefined): string {
+  if (currency) {
+    try {
+      return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 6,
+      }).format(value);
+    } catch {
+      return `${value} ${currency}`;
+    }
+  }
+  return value.toString();
 }
 
 function providerReportedModel(): string | undefined {
@@ -1384,7 +1456,6 @@ function clearConversation(): void {
   lastSeq = undefined;
   runStartedAt = undefined;
   runDurationMs = undefined;
-  runTotalTokens = undefined;
   currentRunCaptured = false;
   submittedPrompt = undefined;
   submittedProvider = undefined;
