@@ -14,6 +14,8 @@ const packageAliases = {
   "@agent-ux/diagnostics": new URL("./packages/diagnostics/src/index.ts", import.meta.url)
     .pathname,
   "@agent-ux/protocol": new URL("./packages/protocol/src/index.ts", import.meta.url).pathname,
+  "@agent-ux/provider-config": new URL("./packages/provider-config/src/index.ts", import.meta.url)
+    .pathname,
   "@agent-ux/react": new URL("./packages/react/src/index.ts", import.meta.url).pathname,
   "@agent-ux/render-core": new URL("./packages/render-core/src/index.ts", import.meta.url).pathname,
   "@agent-ux/runtime": new URL("./packages/runtime/src/index.ts", import.meta.url).pathname,

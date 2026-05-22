@@ -49,6 +49,7 @@ The main workbench is [examples/openrouter-webui](./examples/openrouter-webui): 
 - `@agent-ux/runtime`: consumes canonical events and produces stable state for chat UIs, replay, dedupe, and smoothing.
 - `@agent-ux/render-core`: projects runtime state into framework-neutral timeline, message, reasoning, tool, artifact, and error view models.
 - `@agent-ux/diagnostics`: creates AI-readable replay inspection bundles from canonical events, runtime state, render-core view models, ordering metadata, and privacy findings.
+- `@agent-ux/provider-config`: pre-run provider catalog, model metadata, API key validation, API test request, and secret-safe settings helpers.
 - `@agent-ux/adapters-core`: shared provider adapter contracts, lifecycle synthesis, tool argument buffering, and error normalization.
 - `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`: provider stream normalizers.
 - `@agent-ux/react`: hooks-only React wrapper over runtime and render-core.

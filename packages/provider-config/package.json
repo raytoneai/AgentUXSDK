@@ -1,0 +1,33 @@
+{
+  "name": "@agent-ux/provider-config",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@agent-ux/protocol": "0.1.0"
+  },
+  "description": "Provider catalog, API key validation, API test requests, and secret-safe settings helpers for Agent UX apps.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flamingtonForAI/agent-ux-sdk.git",
+    "directory": "packages/provider-config"
+  }
+}

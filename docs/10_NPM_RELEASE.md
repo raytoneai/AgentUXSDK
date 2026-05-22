@@ -1,6 +1,6 @@
 # 10. npm Release
 
-This document records the release metadata and manual publish path for the twelve public Agent UX SDK packages. M27 clears package metadata blockers only; it does not publish packages.
+This document records the release metadata and manual publish path for the thirteen public Agent UX SDK packages. M27 clears package metadata blockers only; it does not publish packages.
 
 ## Publishable Packages
 
@@ -12,6 +12,7 @@ The npm release set is:
 @agent-ux/runtime
 @agent-ux/render-core
 @agent-ux/diagnostics
+@agent-ux/provider-config
 @agent-ux/adapters-core
 @agent-ux/adapters-openai
 @agent-ux/adapters-anthropic
@@ -39,7 +40,7 @@ The package-level README strategy is one README per publishable package. Each RE
 
 The `0.1.x` release line is ESM-only. Published packages use `type: "module"` and expose ESM JavaScript plus TypeScript declarations from `dist/`; there is no CJS or dual-package build in this release line.
 
-The twelve public packages are released in lockstep. Internal `@agent-ux/*` dependencies use exact internal dependency pins such as `0.1.0`, not caret ranges, so consumers should upgrade the Agent UX packages together. Changing to caret ranges or independent package versioning is a separate compatibility decision and must happen deliberately before a future release.
+The thirteen public packages are released in lockstep. Internal `@agent-ux/*` dependencies use exact internal dependency pins such as `0.1.0`, not caret ranges, so consumers should upgrade the Agent UX packages together. Changing to caret ranges or independent package versioning is a separate compatibility decision and must happen deliberately before a future release.
 
 ## Preflight
 
@@ -77,6 +78,7 @@ npm publish --access public --workspace @agent-ux/transport-sse
 npm publish --access public --workspace @agent-ux/runtime
 npm publish --access public --workspace @agent-ux/render-core
 npm publish --access public --workspace @agent-ux/diagnostics
+npm publish --access public --workspace @agent-ux/provider-config
 npm publish --access public --workspace @agent-ux/adapters-core
 npm publish --access public --workspace @agent-ux/adapters-openai
 npm publish --access public --workspace @agent-ux/adapters-anthropic

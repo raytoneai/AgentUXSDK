@@ -57,6 +57,10 @@ agent-ux-sdk/
       src/
         index.ts
       tests/
+    provider-config/
+      src/
+        index.ts
+      tests/
     adapters-core/
       src/
         index.ts
@@ -205,6 +209,33 @@ agent-ux-sdk/
 - provider SDK。
 - browser DOM。
 
+### `@agent-ux/provider-config`
+
+负责：
+
+- pre-run provider catalog。
+- model metadata。
+- API key validation。
+- provider API test request construction。
+- selected provider/model settings types。
+- secret-safe settings store interfaces。
+
+依赖：
+
+- `@agent-ux/protocol`
+
+不能依赖：
+
+- runtime。
+- renderer。
+- transport。
+- provider adapters。
+- provider SDK。
+- frontend framework。
+- raw provider stream。
+
+`provider-config` 不进入 runtime、adapter、render-core 或 framework wrapper 的运行链路。真实 provider stream normalization 仍然属于 `@agent-ux/adapters-*`；本包只描述 run 开始前的配置和校验。
+
 ### `@agent-ux/adapters-core`
 
 负责：
@@ -325,6 +356,7 @@ peer dependency：
 
 ```txt
 provider adapters → adapters-core → protocol
+provider-config → protocol
 transport-sse → protocol
 runtime → protocol
 render-core → runtime + protocol
@@ -341,8 +373,11 @@ examples → any package
 protocol → anything
 runtime → transport-sse
 runtime → provider adapters
+runtime → provider-config
 render-core → transport-sse
 render-core → provider adapters
+render-core → provider-config
+provider adapters → provider-config
 diagnostics → React/Vue/Svelte
 diagnostics → provider adapters
 diagnostics → browser DOM
