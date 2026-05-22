@@ -12,7 +12,8 @@ export function isOpenRouterApiPath(url: string | undefined): boolean {
     pathname === "/api/provider-status" ||
     pathname === "/api/client-events" ||
     pathname === "/agent-ux/client-events" ||
-    /^\/api\/runs\/[^/]+\/debug$/.test(pathname);
+    /^\/api\/runs\/[^/]+\/debug$/.test(pathname) ||
+    /^\/api\/runs\/[^/]+\/inspection$/.test(pathname);
 }
 
 function openRouterApiPlugin(): Plugin {
@@ -49,6 +50,11 @@ function openRouterApiPlugin(): Plugin {
 export default defineConfig({
   root,
   plugins: [openRouterApiPlugin()],
+  resolve: {
+    alias: {
+      "@agent-ux/diagnostics": resolve(root, "../../packages/diagnostics/src/index.ts"),
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 5177,

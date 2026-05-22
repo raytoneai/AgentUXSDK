@@ -97,6 +97,8 @@ const eventStream = byId<HTMLElement>("event-stream");
 const stateLog = byId<HTMLElement>("state-log");
 const viewModelLog = byId<HTMLElement>("viewmodel-log");
 const transportLog = byId<HTMLElement>("transport-log");
+const inspectionLog = byId<HTMLElement>("inspection-log");
+const inspectionRefreshBtn = byId<HTMLButtonElement>("inspection-refresh-btn");
 const eventAutoscroll = byId<HTMLInputElement>("event-autoscroll");
 const eventClearBtn = byId<HTMLButtonElement>("event-clear-btn");
 const eventDownloadBtn = byId<HTMLButtonElement>("event-download-btn");
@@ -167,6 +169,9 @@ eventClearBtn.addEventListener("click", () => {
   renderEvents();
 });
 eventDownloadBtn.addEventListener("click", downloadEventsJSONL);
+inspectionRefreshBtn.addEventListener("click", () => {
+  void refreshInspectionBundle();
+});
 chatTranscript.addEventListener("scroll", () => {
   if (isChatAtBottom()) {
     chatTranscript.querySelector(".jump-latest-btn")?.remove();
@@ -271,16 +276,18 @@ async function startRun(options: { resume: boolean }): Promise<void> {
         captureRunToHistory();
         submittedPrompt = undefined;
         currentRunCaptured = true;
-        if (submittedProvider === "fake" && event.runId) {
+        if (event.runId) {
           void fetchAndRenderDebugTraces(event.runId);
         }
+        void refreshInspectionBundle();
       } else if (event.type === "run.error") {
         runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
         submittedPrompt = undefined;
         currentRunCaptured = true;
-        if (submittedProvider === "fake" && event.runId) {
+        if (event.runId) {
           void fetchAndRenderDebugTraces(event.runId);
         }
+        void refreshInspectionBundle();
       }
       runtime.dispatch(event);
     },
@@ -1291,8 +1298,11 @@ function resetSidecarLogs(): void {
     note.textContent = text;
     return note;
   };
-  providerRawLog.replaceChildren(makeUnavailable("Provider raw capture available in Fake mode after a run completes."));
-  adapterChunksLog.replaceChildren(makeUnavailable("Adapter chunk capture available in Fake mode after a run completes."));
+  providerRawLog.replaceChildren(makeUnavailable("Provider raw capture appears here after a run emits provider chunks."));
+  adapterChunksLog.replaceChildren(makeUnavailable("Adapter chunk capture appears here after a run emits normalized chunks."));
+  inspectionLog.textContent = stableJSONStringify({
+    error: "No current run.",
+  });
 }
 
 async function fetchAndRenderDebugTraces(runId: string): Promise<void> {
@@ -1304,6 +1314,32 @@ async function fetchAndRenderDebugTraces(runId: string): Promise<void> {
     renderDebugTracesLog(adapterChunksLog, traces.filter((t) => t.stage === "adapter.normalized"), "No adapter chunk traces for this run.");
   } catch {
     // Debug traces are optional — silent failure is fine
+  }
+}
+
+async function refreshInspectionBundle(): Promise<void> {
+  if (!currentRunId) {
+    inspectionLog.textContent = stableJSONStringify({
+      error: "No current run.",
+    });
+    return;
+  }
+
+  try {
+    const response = await fetch(`/api/runs/${encodeURIComponent(currentRunId)}/inspection`);
+    const body = await response.json().catch(() => ({
+      error: `HTTP ${response.status}`,
+    }));
+    inspectionLog.textContent = stableJSONStringify(response.ok
+      ? body
+      : {
+        error: `HTTP ${response.status}`,
+        body,
+      });
+  } catch (error) {
+    inspectionLog.textContent = stableJSONStringify({
+      error: error instanceof Error ? error.message : "Failed to fetch inspection bundle.",
+    });
   }
 }
 

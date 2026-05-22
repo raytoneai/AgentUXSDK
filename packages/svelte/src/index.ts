@@ -3,6 +3,8 @@ import { derived, readable, type Readable, type Unsubscriber } from "svelte/stor
 import type { AgentUXEvent } from "@agent-ux/protocol";
 import {
   createAgentUXViewModel,
+  splitAgentUXMessages,
+  type AgentUXMessageSplit,
   type AgentUXMessageTimelineItem,
   type AgentUXViewModel,
   type AgentUXViewModelOptions,
@@ -33,12 +35,8 @@ export type CreateAgentUXReplayStoreResult = {
   destroy(): void;
 };
 
-export type AgentUXMessageSplit<
-  TMessage extends AgentUXMessageTimelineItem = AgentUXMessageTimelineItem,
-> = {
-  historical: TMessage[];
-  active?: TMessage;
-};
+export { splitAgentUXMessages };
+export type { AgentUXMessageSplit };
 
 export function createAgentUXRuntime(
   options: CreateAgentUXRuntimeOptions = {},
@@ -81,29 +79,6 @@ export function createAgentUXReplayStore(
     state,
     viewModel,
     destroy: once(unsubscribe),
-  };
-}
-
-export function splitAgentUXMessages<TMessage extends AgentUXMessageTimelineItem>(
-  messages: readonly TMessage[],
-): AgentUXMessageSplit<TMessage> {
-  let activeIndex = -1;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]?.streaming) {
-      activeIndex = index;
-      break;
-    }
-  }
-
-  if (activeIndex === -1) {
-    return {
-      historical: [...messages],
-    };
-  }
-
-  return {
-    historical: messages.filter((_, index) => index !== activeIndex),
-    active: messages[activeIndex],
   };
 }
 

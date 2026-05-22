@@ -48,6 +48,7 @@ The main workbench is [examples/openrouter-webui](./examples/openrouter-webui): 
 - `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, resume, reconnect, and stall state helpers.
 - `@agent-ux/runtime`: consumes canonical events and produces stable state for chat UIs, replay, dedupe, and smoothing.
 - `@agent-ux/render-core`: projects runtime state into framework-neutral timeline, message, reasoning, tool, artifact, and error view models.
+- `@agent-ux/diagnostics`: creates AI-readable replay inspection bundles from canonical events, runtime state, render-core view models, ordering metadata, and privacy findings.
 - `@agent-ux/adapters-core`: shared provider adapter contracts, lifecycle synthesis, tool argument buffering, and error normalization.
 - `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`: provider stream normalizers.
 - `@agent-ux/react`: hooks-only React wrapper over runtime and render-core.
@@ -116,6 +117,17 @@ runtime.dispatch(createTextDeltaEvent(
 ));
 
 const viewModel = createAgentUXViewModel(runtime.getState());
+```
+
+For AI-readable offline diagnostics, parse JSONL or SSE text into canonical events and inspect the replay bundle:
+
+```ts
+import { inspectAgentUXEvents, parseAgentUXDiagnosticStream } from "@agent-ux/diagnostics";
+
+const events = parseAgentUXDiagnosticStream(jsonlOrSSEText);
+const inspection = inspectAgentUXEvents(events, { runId: "run_1" });
+
+console.log(inspection.findings);
 ```
 
 ## SSE Resume

@@ -121,6 +121,36 @@ export type AgentUXMessageTimelineItem = {
   updatedAt: number;
 };
 
+export type AgentUXMessageSplit<
+  TMessage extends AgentUXMessageTimelineItem = AgentUXMessageTimelineItem,
+> = {
+  historical: TMessage[];
+  active?: TMessage;
+};
+
+export function splitAgentUXMessages<TMessage extends AgentUXMessageTimelineItem>(
+  messages: readonly TMessage[],
+): AgentUXMessageSplit<TMessage> {
+  let activeIndex = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.streaming) {
+      activeIndex = index;
+      break;
+    }
+  }
+
+  if (activeIndex === -1) {
+    return {
+      historical: [...messages],
+    };
+  }
+
+  return {
+    historical: messages.filter((_, index) => index !== activeIndex),
+    active: messages[activeIndex],
+  };
+}
+
 export type AgentUXReasoningTimelineItem = {
   kind: "reasoning";
   id: string;

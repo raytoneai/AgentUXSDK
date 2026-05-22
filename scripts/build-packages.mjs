@@ -7,6 +7,7 @@ const packages = [
   "packages/runtime",
   "packages/adapters-core",
   "packages/render-core",
+  "packages/diagnostics",
   "packages/adapters-openai",
   "packages/adapters-anthropic",
   "packages/adapters-gemini",

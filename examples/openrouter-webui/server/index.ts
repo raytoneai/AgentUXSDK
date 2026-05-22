@@ -18,6 +18,7 @@ import {
   type AgentUXEvent,
   type AgentUXUIArtifact,
 } from "@agent-ux/protocol";
+import { inspectAgentUXEvents } from "@agent-ux/diagnostics";
 import {
   createAgentUXSSEWriter,
   type AgentUXSSEWriter,
@@ -29,7 +30,6 @@ import {
   invalidRunRequestChunk,
   missingOpenRouterApiKeyChunk,
   resumeBufferMissChunk,
-  streamOpenRouterAgentUXEvents,
   toOpenRouterNormalizedAdapterChunks,
 } from "./agentux-stream";
 import {
@@ -60,6 +60,7 @@ import {
 
 const envPath = resolve(dirname(fileURLToPath(import.meta.url)), "../.env");
 const maxEventsPerRun = 200;
+const maxDebugTracesPerRun = 600;
 const maxSessions = 20;
 const heartbeatMs = 10_000;
 const clientEventDedupeWindowMs = 60_000;
@@ -254,6 +255,41 @@ export async function handleApiRequest(
     }
     const traces = debugTraces.get(debugTraceMatch[1] ?? "") ?? [];
     sendJSON(res, 200, traces);
+    return true;
+  }
+
+  const inspectionMatch = /^\/api\/runs\/([^/]+)\/inspection$/.exec(url.pathname);
+  if (inspectionMatch) {
+    if (req.method !== "GET") {
+      res.writeHead(405, { Allow: "GET" });
+      res.end("Method Not Allowed");
+      return true;
+    }
+
+    const runId = decodeURIComponent(inspectionMatch[1] ?? "");
+    const session = sessions.get(runId);
+    if (!session) {
+      sendJSON(res, 404, {
+        error: {
+          code: "RUN_SESSION_NOT_FOUND",
+          message: "Run session not found.",
+        },
+        runId,
+      });
+      return true;
+    }
+
+    // `viewModel` mirrors the workbench's human-readable debug policy, while
+    // `debugViewModel` inside the bundle is always the full diagnostics view.
+    sendJSON(res, 200, inspectAgentUXEvents(session.events, {
+      runId,
+      policy: {
+        reasoning: { show: "thinking" },
+        tool: { showArgs: "debug", showResult: "full" },
+        error: { showDeveloperMessage: true, showRawError: false },
+        visibility: { show: "debug" },
+      },
+    }));
     return true;
   }
 
@@ -547,27 +583,35 @@ function startOpenRouterRun(
       now: Date.now,
     };
 
-    const events = options.apiKey.trim().length === 0
-      ? normalizeAgentUXAdapterChunks([missingOpenRouterApiKeyChunk()], context)
-      : streamOpenRouterAgentUXEvents(
-        streamOpenRouterChatCompletions({
-          apiKey: options.apiKey,
-          model: options.model,
-          messages: options.messages,
-          referer: options.referer,
-          appTitle: options.appTitle,
-          signal: abortController?.signal,
-          tools: options.demoTool ? DEMO_OPENROUTER_TOOLS : undefined,
-          toolChoice: options.demoTool ? DEMO_OPENROUTER_TOOL_CHOICE : undefined,
-          reasoning: options.reasoning,
-          excludeReasoning: options.excludeReasoning,
-        }),
-        context,
-        { model: options.model, executeDemoTools: false },
+    const chunks = options.apiKey.trim().length === 0
+      ? traceAdapterNormalizedChunks(session, [missingOpenRouterApiKeyChunk()], "openrouter")
+      : traceAdapterNormalizedChunks(
+        session,
+        toOpenRouterNormalizedAdapterChunks(
+          traceProviderRawChunks(
+            session,
+            streamOpenRouterChatCompletions({
+              apiKey: options.apiKey,
+              model: options.model,
+              messages: options.messages,
+              referer: options.referer,
+              appTitle: options.appTitle,
+              signal: abortController?.signal,
+              tools: options.demoTool ? DEMO_OPENROUTER_TOOLS : undefined,
+              toolChoice: options.demoTool ? DEMO_OPENROUTER_TOOL_CHOICE : undefined,
+              reasoning: options.reasoning,
+              excludeReasoning: options.excludeReasoning,
+            }),
+            "openrouter",
+          ),
+          { model: options.model, executeDemoTools: false },
+        ),
+        "openrouter",
       );
+    const events = normalizeAgentUXAdapterChunks(chunks, context);
 
     for await (const event of events) {
-      publishEvent(session, event);
+      publishTracedEvent(session, event);
     }
 
     session.abortController = undefined;
@@ -600,34 +644,39 @@ function startLMStudioRun(
     };
 
     try {
-      const chunks = appendLMStudioRunFinishedChunk(
-        toOpenRouterNormalizedAdapterChunks(
-          streamLMStudioOpenAICompatibleChatCompletions({
-            baseUrl: options.baseUrl,
-            model: options.model,
-            messages: options.messages,
-            signal: abortController.signal,
-            tools: options.demoTool ? DEMO_OPENROUTER_TOOLS : undefined,
-            toolChoice: options.demoTool ? "required" : undefined,
-          }),
-          {
-            model: options.model,
-            providerName: "lmstudio",
-            title: "LM Studio chat",
-            executeDemoTools: options.demoTool,
-            demoToolExecutor: executeDemoOpenRouterTool,
-          },
-        ),
+      const rawChunks = traceProviderRawChunks(
+        session,
+        streamLMStudioOpenAICompatibleChatCompletions({
+          baseUrl: options.baseUrl,
+          model: options.model,
+          messages: options.messages,
+          signal: abortController.signal,
+          tools: options.demoTool ? DEMO_OPENROUTER_TOOLS : undefined,
+          toolChoice: options.demoTool ? "required" : undefined,
+        }),
+        "lmstudio",
+      );
+      const normalizedChunks = appendLMStudioRunFinishedChunk(
+        toOpenRouterNormalizedAdapterChunks(rawChunks, {
+          model: options.model,
+          providerName: "lmstudio",
+          title: "LM Studio chat",
+          executeDemoTools: options.demoTool,
+          demoToolExecutor: executeDemoOpenRouterTool,
+        }),
         options,
       );
-      const events = normalizeAgentUXAdapterChunks(chunks, context);
+      const events = normalizeAgentUXAdapterChunks(
+        traceAdapterNormalizedChunks(session, normalizedChunks, "lmstudio"),
+        context,
+      );
 
       for await (const event of events) {
-        publishEvent(session, event);
+        publishTracedEvent(session, event);
       }
     } catch (error) {
       if (!session.terminal) {
-        publishEvent(session, agentUXEventBuilders.runError(nextEventMeta(session), {
+        publishTracedEvent(session, agentUXEventBuilders.runError(nextEventMeta(session), {
           code: "LM_STUDIO_REQUEST_ERROR",
           category: "network",
           retryable: true,
@@ -673,6 +722,65 @@ async function* appendLMStudioRunFinishedChunk(
       },
     };
   }
+}
+
+async function* traceProviderRawChunks<TChunk>(
+  session: RunSession,
+  chunks: AsyncIterable<TChunk> | Iterable<TChunk>,
+  provider: RunProvider,
+): AsyncIterable<TChunk> {
+  for await (const chunk of chunks) {
+    appendDebugTrace(session, "provider.raw", { provider, chunk });
+    yield chunk;
+  }
+}
+
+async function* traceAdapterNormalizedChunks(
+  session: RunSession,
+  chunks: AsyncIterable<AgentUXNormalizedAdapterChunk> | Iterable<AgentUXNormalizedAdapterChunk>,
+  provider: RunProvider,
+): AsyncIterable<AgentUXNormalizedAdapterChunk> {
+  for await (const chunk of chunks) {
+    appendDebugTrace(session, "adapter.normalized", { provider, chunk });
+    yield chunk;
+  }
+}
+
+function publishTracedEvent(session: RunSession, event: AgentUXEvent): void {
+  appendDebugTrace(session, "canonical.event", event, event.seq);
+  publishEvent(session, event);
+}
+
+function appendDebugTrace(
+  session: RunSession,
+  stage: WorkbenchDebugTrace["stage"],
+  payload: unknown,
+  seq?: number,
+): void {
+  const traces = getDebugTraceBuffer(session.runId);
+  traces.push({
+    traceId: randomUUID(),
+    runId: session.runId,
+    seq,
+    stage,
+    ts: Date.now(),
+    enabledBy: "workbench-debug",
+    payload,
+  });
+  if (traces.length > maxDebugTracesPerRun) {
+    traces.splice(0, traces.length - maxDebugTracesPerRun);
+  }
+}
+
+function getDebugTraceBuffer(runId: string): WorkbenchDebugTrace[] {
+  const existing = debugTraces.get(runId);
+  if (existing) {
+    return existing;
+  }
+
+  const traces: WorkbenchDebugTrace[] = [];
+  debugTraces.set(runId, traces);
+  return traces;
 }
 
 function startFakeRun(session: RunSession, options: FakeRunOptions): void {
@@ -1052,7 +1160,8 @@ function startOpenRouterToolContinuation(
     };
 
     try {
-      const chunks = skipRunStartedChunks(toOpenRouterNormalizedAdapterChunks(
+      const rawChunks = traceProviderRawChunks(
+        session,
         streamOpenRouterChatCompletions({
           apiKey: config.apiKey,
           model: config.model,
@@ -1063,8 +1172,13 @@ function startOpenRouterToolContinuation(
           reasoning: config.reasoning,
           excludeReasoning: config.excludeReasoning,
         }),
-        { model: config.model },
-      ));
+        "openrouter",
+      );
+      const chunks = traceAdapterNormalizedChunks(
+        session,
+        skipRunStartedChunks(toOpenRouterNormalizedAdapterChunks(rawChunks, { model: config.model })),
+        "openrouter",
+      );
       const events = normalizeAgentUXAdapterChunks(chunks, context, {
         synthesizeRunStarted: false,
       });
@@ -1073,11 +1187,11 @@ function startOpenRouterToolContinuation(
         const continuationEvent = event.type === "run.error"
           ? asOpenRouterContinuationError(event)
           : event;
-        publishEvent(session, withCorrelationMetadata(continuationEvent, correlationId));
+        publishTracedEvent(session, withCorrelationMetadata(continuationEvent, correlationId));
       }
     } catch (error) {
       if (!session.terminal) {
-        publishEvent(session, agentUXEventBuilders.runError(nextEventMeta(session), {
+        publishTracedEvent(session, agentUXEventBuilders.runError(nextEventMeta(session), {
           code: "OPENROUTER_CONTINUATION_ERROR",
           category: "unknown",
           retryable: false,

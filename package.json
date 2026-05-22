@@ -11,8 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "npm run build && npm run typecheck && npm test",
-    "pack:dry-run": "npm pack --dry-run --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react --workspace @agent-ux/vue --workspace @agent-ux/svelte",
-    "publish:dry-run": "npm publish --dry-run --access public --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react --workspace @agent-ux/vue --workspace @agent-ux/svelte"
+    "pack:dry-run": "npm pack --dry-run --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/diagnostics --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react --workspace @agent-ux/vue --workspace @agent-ux/svelte",
+    "publish:dry-run": "npm publish --dry-run --access public --workspace @agent-ux/protocol --workspace @agent-ux/transport-sse --workspace @agent-ux/runtime --workspace @agent-ux/render-core --workspace @agent-ux/diagnostics --workspace @agent-ux/adapters-core --workspace @agent-ux/adapters-openai --workspace @agent-ux/adapters-anthropic --workspace @agent-ux/adapters-gemini --workspace @agent-ux/react --workspace @agent-ux/vue --workspace @agent-ux/svelte"
   },
   "devDependencies": {
     "@types/node": "^25.7.0",

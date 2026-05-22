@@ -612,7 +612,11 @@ export function AgentRunInspectorApp() {
           <h2>Inspector findings</h2>
           <ul className="findings-list">
             {inspection.findings.map((finding) => (
-              <li key={finding}>{finding}</li>
+              <li key={`${finding.code}:${finding.seq ?? finding.target?.id ?? finding.message}`}>
+                <strong>{finding.severity}</strong>
+                <code>{finding.code}</code>
+                <span>{finding.message}</span>
+              </li>
             ))}
           </ul>
         </section>

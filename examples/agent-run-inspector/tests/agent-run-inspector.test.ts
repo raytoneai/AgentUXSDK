@@ -322,6 +322,13 @@ describe("agent-run-inspector example", () => {
         approval: expect.objectContaining({ correlationId: undefined }),
       }),
     );
+    expect(toolInspection.findings).toContainEqual(
+      expect.objectContaining({
+        code: "tool_approval_missing_correlation",
+        severity: "error",
+        target: { kind: "tool", id: "tool_missing_corr" },
+      }),
+    );
     const successfulTool = toolInspection.viewModel.timeline.find(
       (item) => item.kind === "tool" && item.id === "tool_shell",
     );

@@ -9,6 +9,8 @@ import {
 import type { AgentUXEvent } from "@agent-ux/protocol";
 import {
   createAgentUXViewModel,
+  splitAgentUXMessages,
+  type AgentUXMessageSplit,
   type AgentUXMessageTimelineItem,
   type AgentUXViewModel,
   type AgentUXViewModelOptions,
@@ -36,12 +38,8 @@ export type UseAgentUXReplayResult = {
   viewModel: AgentUXViewModel;
 };
 
-export type AgentUXMessageSplit<
-  TMessage extends AgentUXMessageTimelineItem = AgentUXMessageTimelineItem,
-> = {
-  historical: TMessage[];
-  active?: TMessage;
-};
+export { splitAgentUXMessages };
+export type { AgentUXMessageSplit };
 
 export function useAgentUXRuntime(
   options: UseAgentUXRuntimeOptions = {},
@@ -89,29 +87,6 @@ export function useAgentUXReplay(
     runtime,
     state,
     viewModel,
-  };
-}
-
-export function splitAgentUXMessages<TMessage extends AgentUXMessageTimelineItem>(
-  messages: readonly TMessage[],
-): AgentUXMessageSplit<TMessage> {
-  let activeIndex = -1;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]?.streaming) {
-      activeIndex = index;
-      break;
-    }
-  }
-
-  if (activeIndex === -1) {
-    return {
-      historical: [...messages],
-    };
-  }
-
-  return {
-    historical: messages.filter((_, index) => index !== activeIndex),
-    active: messages[activeIndex],
   };
 }
 

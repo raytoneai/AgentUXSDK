@@ -53,6 +53,10 @@ agent-ux-sdk/
         timeline.ts
         codeFence.ts
       tests/
+    diagnostics/
+      src/
+        index.ts
+      tests/
     adapters-core/
       src/
         index.ts
@@ -178,6 +182,29 @@ agent-ux-sdk/
 - SSE transport。
 - provider SDK。
 
+### `@agent-ux/diagnostics`
+
+负责：
+
+- JSONL/SSE replay inspection。
+- runtime summary and ordering findings。
+- debug render policy projection。
+- reasoning privacy audit。
+- AI-readable inspection bundle serialization。
+
+依赖：
+
+- `@agent-ux/protocol`
+- `@agent-ux/runtime`
+- `@agent-ux/render-core`
+- `@agent-ux/transport-sse`
+
+不能依赖：
+
+- React/Vue/Svelte。
+- provider SDK。
+- browser DOM。
+
 ### `@agent-ux/adapters-core`
 
 负责：
@@ -301,6 +328,7 @@ provider adapters → adapters-core → protocol
 transport-sse → protocol
 runtime → protocol
 render-core → runtime + protocol
+diagnostics → transport-sse + render-core + runtime + protocol
 react → render-core + runtime + protocol
 vue → render-core + runtime + protocol
 svelte → render-core + runtime + protocol
@@ -315,6 +343,9 @@ runtime → transport-sse
 runtime → provider adapters
 render-core → transport-sse
 render-core → provider adapters
+diagnostics → React/Vue/Svelte
+diagnostics → provider adapters
+diagnostics → browser DOM
 react → transport-sse
 react → provider adapters
 vue → transport-sse
@@ -395,6 +426,7 @@ import * as protocol from "@agent-ux/protocol";
 import * as sse from "@agent-ux/transport-sse";
 import * as runtime from "@agent-ux/runtime";
 import * as renderCore from "@agent-ux/render-core";
+import * as diagnostics from "@agent-ux/diagnostics";
 import * as adaptersCore from "@agent-ux/adapters-core";
 
 test("packages expose public API", () => {
@@ -402,6 +434,7 @@ test("packages expose public API", () => {
   expect(sse).toBeDefined();
   expect(runtime).toBeDefined();
   expect(renderCore).toBeDefined();
+  expect(diagnostics).toBeDefined();
   expect(adaptersCore).toBeDefined();
 });
 ```

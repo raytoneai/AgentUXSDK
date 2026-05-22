@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p ../../tsconfig.json"
   },
   "dependencies": {
+    "@agent-ux/diagnostics": "file:../../packages/diagnostics",
     "@agent-ux/protocol": "file:../../packages/protocol",
     "@agent-ux/react": "file:../../packages/react",
     "@agent-ux/render-core": "file:../../packages/render-core",

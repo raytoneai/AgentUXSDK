@@ -23,6 +23,7 @@ M0-M7 的 SDK kernel 已完成。clear context 后不要从 M0-M7 重新开始�
 
 ```txt
 D1 examples/agent-run-inspector
+D1.5 @agent-ux/diagnostics bundle
 D2 examples/ag-ui-bridge or @agent-ux/bridge-ag-ui spike
 D3 research workflow console dogfood app
 M28 release hardening
@@ -54,6 +55,23 @@ Codex 指令：
 ```txt
 Read AGENTS.md, handover.md, docs/03_CLIENT_RUNTIME.md, and docs/05_RENDERING_UX_POLICY.md. Build examples/agent-run-inspector as a dogfood app over the existing protocol/runtime/render-core/React wrapper APIs. It should replay JSONL fixtures, show raw canonical events, timeline, scoped step grouping, awaiting_input, assessment, heartbeat.context, state patches, and a reasoning privacy audit. Do not add protocol events or AG-UI bridge code in this goal.
 ```
+
+### D1.5. Diagnostics Bundle
+
+读取：D1 Inspector findings + `docs/03_CLIENT_RUNTIME.md` + `docs/05_RENDERING_UX_POLICY.md`
+
+任务：
+
+- Promote inspector replay inspection into `@agent-ux/diagnostics`.
+- Keep diagnostics framework-neutral.
+- Produce typed findings.
+- Migrate examples to reuse diagnostics instead of duplicating inspection logic.
+
+验收：
+
+- `inspectAgentUXEvents` returns state, viewModel, debugViewModel, event rows, run summary, scoped timeline, state preview, privacy audit, message split, and typed findings.
+- No React/Vue/Svelte/provider dependency enters `@agent-ux/diagnostics`.
+- Examples reuse diagnostics.
 
 ### D2. AG-UI Bridge Spike
 

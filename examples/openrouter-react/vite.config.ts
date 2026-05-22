@@ -52,6 +52,11 @@ function openRouterApiPlugin(): Plugin {
 export default defineConfig({
   root,
   plugins: [openRouterApiPlugin()],
+  resolve: {
+    alias: {
+      "@agent-ux/diagnostics": resolve(root, "../../packages/diagnostics/src/index.ts"),
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 5181,

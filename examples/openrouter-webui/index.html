@@ -211,6 +211,7 @@
           <button type="button" data-debug-tab="state" aria-pressed="false">Runtime state</button>
           <button type="button" data-debug-tab="viewmodel" aria-pressed="false">Render model</button>
           <button type="button" data-debug-tab="transport" aria-pressed="false">Transport</button>
+          <button type="button" data-debug-tab="inspection" aria-pressed="false">Inspection</button>
         </nav>
 
         <section id="events-panel" class="debug-pane" data-panel="events">
@@ -227,13 +228,13 @@
 
         <section id="provider-raw-panel" class="debug-pane" data-panel="provider-raw" hidden>
           <div id="provider-raw-log" class="debug-sidecar-log">
-            <div class="debug-unavailable">Provider raw capture available in Fake mode after a run completes.</div>
+            <div class="debug-unavailable">Provider raw capture appears here after a run emits provider chunks.</div>
           </div>
         </section>
 
         <section id="adapter-chunks-panel" class="debug-pane" data-panel="adapter-chunks" hidden>
           <div id="adapter-chunks-log" class="debug-sidecar-log">
-            <div class="debug-unavailable">Adapter chunk capture available in Fake mode after a run completes.</div>
+            <div class="debug-unavailable">Adapter chunk capture appears here after a run emits normalized chunks.</div>
           </div>
         </section>
 
@@ -245,6 +246,12 @@
         </section>
         <section id="transport-panel" class="debug-pane" data-panel="transport" hidden>
           <pre id="transport-log"></pre>
+        </section>
+        <section id="inspection-panel" class="debug-pane" data-panel="inspection" hidden>
+          <div class="event-controls">
+            <button id="inspection-refresh-btn" type="button" class="event-ctrl-btn">Refresh</button>
+          </div>
+          <pre id="inspection-log"></pre>
         </section>
       </aside>
     </main>

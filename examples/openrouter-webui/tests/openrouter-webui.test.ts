@@ -163,17 +163,68 @@ describe("openrouter-webui example", () => {
     expect(isOpenRouterApiPath("/api/provider-status")).toBe(true);
     expect(isOpenRouterApiPath("/api/client-events")).toBe(true);
     expect(isOpenRouterApiPath("/agent-ux/client-events")).toBe(true);
+    expect(isOpenRouterApiPath("/api/runs/run_test/inspection")).toBe(true);
     expect(isOpenRouterApiPath("/src/main.ts")).toBe(false);
+  });
+
+  it("returns an inspection bundle for a finished fake run", async () => {
+    const runResponse = new FakeResponse();
+    await handleApiRequest(
+      new FakeRequest({
+        provider: "fake",
+        fakePreset: "text-only",
+        speedMultiplier: 100,
+      }) as unknown as Parameters<typeof handleApiRequest>[0],
+      runResponse as unknown as Parameters<typeof handleApiRequest>[1],
+    );
+
+    await waitFor(() => eventsFromSSE(runResponse.chunks.join("")).length > 0);
+    const runId = eventsFromSSE(runResponse.chunks.join(""))[0]?.runId;
+    expect(runId).toEqual(expect.any(String));
+
+    let bundle: {
+      schemaVersion?: string;
+      runSummary?: {
+        runId?: string;
+        status?: string;
+        lastSeq?: number;
+      };
+      findings?: unknown;
+    } | undefined;
+
+    await waitFor(() => {
+      const inspectionResponse = new FakeResponse();
+      void handleApiRequest(
+        new FakeRequest(undefined, `/api/runs/${encodeURIComponent(runId ?? "")}/inspection`, "GET") as unknown as Parameters<
+          typeof handleApiRequest
+        >[0],
+        inspectionResponse as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      bundle = jsonFromResponse<typeof bundle>(inspectionResponse);
+      return bundle?.runSummary?.status === "finished";
+    }, 1_000);
+
+    expect(bundle?.schemaVersion).toBe("0.1");
+    expect(bundle?.runSummary?.runId).toBe(runId);
+    expect(bundle?.runSummary?.lastSeq).toBeGreaterThan(0);
+    expect(Array.isArray(bundle?.findings)).toBe(true);
   });
 
   it("uses index.html as the Agent UX Workbench entry point", () => {
     const indexHtml = readFileSync(resolve(exampleRoot, "index.html"), "utf8");
+    const mainSource = readFileSync(resolve(exampleRoot, "src/main.ts"), "utf8");
 
     expect(indexHtml).toContain("Agent UX Workbench");
     expect(indexHtml).toContain('id="chat-transcript"');
     expect(indexHtml).toContain('id="event-stream"');
     expect(indexHtml).toContain('id="diagnostic-summary"');
     expect(indexHtml).toContain('/src/main.ts"');
+    expect(indexHtml).toContain("Provider raw capture appears here after a run emits provider chunks.");
+    expect(indexHtml).not.toContain("Provider raw capture available in Fake mode");
+    expect(mainSource).toContain("void fetchAndRenderDebugTraces(event.runId)");
+    expect(mainSource).not.toContain('submittedProvider === "fake" && event.runId');
+    expect(mainSource).toContain("Provider raw capture appears here after a run emits provider chunks.");
+    expect(mainSource).not.toContain("Provider raw capture available in Fake mode");
     expect(existsSync(resolve(exampleRoot, "uiux-test.html"))).toBe(false);
   });
 
@@ -387,7 +438,106 @@ describe("openrouter-webui example", () => {
       ]);
       expect(viewModel.status).toBe("finished");
       expect(viewModel.visibleMessages[0].text).toBe("Local answer.");
+
+      const runId = events[0]?.runId;
+      const debugResponse = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest(undefined, `/api/runs/${encodeURIComponent(runId ?? "")}/debug`, "GET") as unknown as Parameters<
+          typeof handleApiRequest
+        >[0],
+        debugResponse as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      const traces = jsonFromResponse<Array<{ stage: string; payload: unknown; seq?: number }>>(debugResponse);
+      expect(traces.map((trace) => trace.stage)).toEqual(expect.arrayContaining([
+        "provider.raw",
+        "adapter.normalized",
+        "canonical.event",
+      ]));
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "provider.raw",
+        payload: expect.objectContaining({ provider: "lmstudio" }),
+      }));
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "adapter.normalized",
+        payload: expect.objectContaining({
+          provider: "lmstudio",
+          chunk: expect.objectContaining({ type: "text.delta" }),
+        }),
+      }));
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "canonical.event",
+        seq: expect.any(Number),
+        payload: expect.objectContaining({ type: "text.delta" }),
+      }));
     } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("captures OpenRouter provider raw and adapter normalized traces for real provider runs", async () => {
+    const originalApiKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.OPENROUTER_API_KEY = "sk-or-trace-test";
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+      if (url === "https://openrouter.ai/api/v1/chat/completions") {
+        return new Response(readFileSync(fixturePath, "utf8"), { status: 200 });
+      }
+      return originalFetch(input);
+    }) as typeof fetch;
+
+    try {
+      const response = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest({
+          provider: "openrouter",
+          prompt: "trace the provider stream",
+          model: DEFAULT_OPENROUTER_MODEL,
+        }) as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => response.writableEnded);
+
+      const events = eventsFromSSE(response.chunks.join(""));
+      const runId = events[0]?.runId;
+      const debugResponse = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest(undefined, `/api/runs/${encodeURIComponent(runId ?? "")}/debug`, "GET") as unknown as Parameters<
+          typeof handleApiRequest
+        >[0],
+        debugResponse as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+
+      const traces = jsonFromResponse<Array<{ stage: string; payload: unknown; seq?: number }>>(debugResponse);
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "provider.raw",
+        payload: expect.objectContaining({
+          provider: "openrouter",
+          chunk: expect.objectContaining({ id: expect.any(String) }),
+        }),
+      }));
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "adapter.normalized",
+        payload: expect.objectContaining({
+          provider: "openrouter",
+          chunk: expect.objectContaining({ type: "run.started" }),
+        }),
+      }));
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "canonical.event",
+        seq: expect.any(Number),
+        payload: expect.objectContaining({ type: "run.started" }),
+      }));
+    } finally {
+      if (originalApiKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
       globalThis.fetch = originalFetch;
     }
   });

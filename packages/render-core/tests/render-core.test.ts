@@ -20,6 +20,7 @@ import {
   defaultAgentUXRenderPolicy,
   groupTimelineByScope,
   segmentAgentUXText,
+  splitAgentUXMessages,
 } from "../src/index";
 
 const meta = (seq: number, overrides: Partial<AgentUXEventBuilderMeta> = {}): AgentUXEventBuilderMeta => ({
@@ -327,6 +328,47 @@ describe("Agent UX render-core view model", () => {
     expect(createAgentUXViewModel(state).timeline.map((item) => item.id)).toEqual([
       "msg_a",
       "msg_b",
+    ]);
+  });
+
+  it("splits the latest streaming message as active", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.textStarted(meta(2, { messageId: "msg_done" }), {
+        textId: "txt_done",
+        role: "assistant",
+      }),
+      agentUXEventBuilders.textDelta(meta(3, { messageId: "msg_done" }), {
+        textId: "txt_done",
+        delta: "Done",
+      }),
+      agentUXEventBuilders.textFinished(meta(4, { messageId: "msg_done" }), {
+        textId: "txt_done",
+      }),
+      agentUXEventBuilders.textStarted(meta(5, { messageId: "msg_old_stream" }), {
+        textId: "txt_old_stream",
+        role: "assistant",
+      }),
+      agentUXEventBuilders.textDelta(meta(6, { messageId: "msg_old_stream" }), {
+        textId: "txt_old_stream",
+        delta: "Older active",
+      }),
+      agentUXEventBuilders.textStarted(meta(7, { messageId: "msg_latest_stream" }), {
+        textId: "txt_latest_stream",
+        role: "assistant",
+      }),
+      agentUXEventBuilders.textDelta(meta(8, { messageId: "msg_latest_stream" }), {
+        textId: "txt_latest_stream",
+        delta: "Latest active",
+      }),
+    ]);
+
+    const split = splitAgentUXMessages(createAgentUXViewModel(state).visibleMessages);
+
+    expect(split.active?.id).toBe("msg_latest_stream");
+    expect(split.historical.map((message) => message.id)).toEqual([
+      "msg_done",
+      "msg_old_stream",
     ]);
   });
 
