@@ -20,7 +20,17 @@ import {
 
 import "./app.css";
 
-type ProviderId = "openrouter" | "lmstudio";
+type ProviderId = "fake" | "openrouter" | "lmstudio";
+
+type WorkbenchDebugTrace = {
+  traceId: string;
+  runId: string;
+  seq?: number;
+  stage: "provider.raw" | "adapter.normalized" | "canonical.event";
+  ts: number;
+  enabledBy: "workbench-debug";
+  payload: unknown;
+};
 
 type ModelOption = {
   id: string;
@@ -57,6 +67,18 @@ const excludeReasoningInput = byId<HTMLInputElement>("exclude-reasoning-input");
 const demoToolInput = byId<HTMLInputElement>("demo-tool-input");
 const demoArtifactInput = byId<HTMLInputElement>("demo-artifact-input");
 const demoCapabilityInput = byId<HTMLInputElement>("demo-capability-input");
+// Fake mode controls
+const presetInput = byId<HTMLSelectElement>("preset-input");
+const reasoningScenarioInput = byId<HTMLSelectElement>("reasoning-scenario-input");
+const speedInput = byId<HTMLSelectElement>("speed-input");
+const fakeControls = byId<HTMLElement>("fake-controls");
+const realProviderControls = byId<HTMLElement>("real-provider-controls");
+const demoFlagsRow = byId<HTMLElement>("demo-flags-row");
+const providerRawLog = byId<HTMLElement>("provider-raw-log");
+const adapterChunksLog = byId<HTMLElement>("adapter-chunks-log");
+// Shared workbench view — fake has own select, real has its own
+const workbenchViewInput = byId<HTMLSelectElement>("workbench-view-input");
+const workbenchViewRealInput = byId<HTMLSelectElement>("workbench-view-real-input");
 const runButton = byId<HTMLButtonElement>("run-button");
 const stopButton = byId<HTMLButtonElement>("stop-button");
 const resumeButton = byId<HTMLButtonElement>("resume-button");
@@ -119,12 +141,23 @@ let runTotalTokens: number | undefined;
 runtime.subscribe(render);
 promptInput.addEventListener("input", autosizeComposer);
 providerSelect.addEventListener("change", () => {
-  applyProviderMode();
+  applySourceMode();
   void loadModelOptions();
   render();
 });
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-source-tab]")) {
+  button.addEventListener("click", () => {
+    providerSelect.value = button.dataset.sourceTab ?? "fake";
+    applySourceMode();
+    void loadModelOptions();
+    render();
+  });
+}
 lmStudioBaseUrlInput.addEventListener("change", render);
 reasoningModeInput.addEventListener("change", updateReasoningBudgetState);
+workbenchViewInput.addEventListener("change", render);
+workbenchViewRealInput.addEventListener("change", render);
+presetInput.addEventListener("change", () => { applySourceMode(); render(); });
 updateReasoningBudgetState();
 newChatButton.addEventListener("click", clearConversation);
 eventClearBtn.addEventListener("click", () => {
@@ -163,7 +196,7 @@ resumeButton.addEventListener("click", () => {
   }
 });
 
-applyProviderMode();
+applySourceMode();
 autosizeComposer();
 void loadModelOptions();
 render();
@@ -176,6 +209,8 @@ async function startRun(options: { resume: boolean }): Promise<void> {
   localError = undefined;
   transportError = undefined;
   localRunStatusOverride = undefined;
+
+  const isFake = selectedProvider() === "fake";
 
   if (!options.resume) {
     runtime.reset();
@@ -190,16 +225,21 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     runDurationMs = undefined;
     runTotalTokens = undefined;
     currentRunCaptured = false;
-    submittedPrompt = promptInput.value.trim();
+    resetSidecarLogs();
     submittedProvider = selectedProvider();
+    if (isFake) {
+      submittedPrompt = `fake:${presetInput.value}`;
+    } else {
+      submittedPrompt = promptInput.value.trim();
+      promptInput.value = "";
+      autosizeComposer();
+    }
     submittedModel = modelSelect.value;
     submittedModelLabel = modelSelect.selectedOptions[0]?.textContent ?? submittedModel;
-    promptInput.value = "";
-    autosizeComposer();
     newChatButton.hidden = false;
   }
 
-  if (!options.resume && !submittedPrompt) {
+  if (!options.resume && !submittedPrompt && !isFake) {
     render();
     return;
   }
@@ -232,15 +272,19 @@ async function startRun(options: { resume: boolean }): Promise<void> {
           }
         }
         runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
-        // Only write successful turns to history — failed runs don't become provider context
         captureRunToHistory();
         submittedPrompt = undefined;
         currentRunCaptured = true;
+        if (submittedProvider === "fake" && event.runId) {
+          void fetchAndRenderDebugTraces(event.runId);
+        }
       } else if (event.type === "run.error") {
         runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
-        // Error: clear the active prompt but don't write partial output to history
         submittedPrompt = undefined;
         currentRunCaptured = true;
+        if (submittedProvider === "fake" && event.runId) {
+          void fetchAndRenderDebugTraces(event.runId);
+        }
       }
       runtime.dispatch(event);
     },
@@ -265,18 +309,25 @@ async function startRun(options: { resume: boolean }): Promise<void> {
       },
       body: JSON.stringify(options.resume
         ? { runId: currentRunId }
-        : {
-          prompt: submittedPrompt,
-          provider: selectedProvider(),
-          model: modelSelect.value,
-          lmStudioBaseUrl: lmStudioBaseUrlInput.value,
-          demoTool: demoToolInput.checked,
-          demoArtifact: demoArtifactInput.checked,
-          demoCapability: demoCapabilityInput.checked,
-          reasoning: reasoningRequestPolicy(),
-          excludeReasoning: excludeReasoningInput.checked,
-          messages: conversationHistory.length > 0 ? conversationHistory : undefined,
-        }),
+        : isFake
+          ? {
+            provider: "fake",
+            fakePreset: presetInput.value,
+            reasoningScenario: reasoningScenarioInput.value,
+            speedMultiplier: parseFloat(speedInput.value) || 1,
+          }
+          : {
+            prompt: submittedPrompt,
+            provider: selectedProvider(),
+            model: modelSelect.value,
+            lmStudioBaseUrl: lmStudioBaseUrlInput.value,
+            demoTool: demoToolInput.checked,
+            demoArtifact: demoArtifactInput.checked,
+            demoCapability: demoCapabilityInput.checked,
+            reasoning: reasoningRequestPolicy(),
+            excludeReasoning: excludeReasoningInput.checked,
+            messages: conversationHistory.length > 0 ? conversationHistory : undefined,
+          }),
       signal: abortController.signal,
     });
 
@@ -346,21 +397,32 @@ function render(): void {
   stateLog.textContent = stableJSONStringify(runtime.getState());
   viewModelLog.textContent = stableJSONStringify(viewModel);
   eventLogEl.textContent = events.map((e) => stableJSONStringify(e)).join("\n\n");
-  transportLog.textContent = stableJSONStringify({
-    provider: submittedProvider ?? selectedProvider(),
-    selectedProvider: selectedProvider(),
-    model: submittedModel ?? modelSelect.value,
-    selectedModel: modelSelect.value,
-    modelLabel: submittedModelLabel ?? modelSelect.selectedOptions[0]?.textContent,
-    prompt: submittedPrompt,
-    connection,
-    transportError,
-    currentRunId,
-    lastSeq,
-    endpoint: selectedProvider() === "lmstudio"
-      ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
-      : "https://openrouter.ai/api/v1/chat/completions",
-  });
+  const isFakeRun = (submittedProvider ?? selectedProvider()) === "fake";
+  transportLog.textContent = stableJSONStringify(isFakeRun
+    ? {
+      provider: "fake",
+      preset: presetInput.value,
+      reasoningScenario: reasoningScenarioInput.value,
+      speed: speedInput.value,
+      connection,
+      currentRunId,
+      lastSeq,
+    }
+    : {
+      provider: submittedProvider ?? selectedProvider(),
+      selectedProvider: selectedProvider(),
+      model: submittedModel ?? modelSelect.value,
+      selectedModel: modelSelect.value,
+      modelLabel: submittedModelLabel ?? modelSelect.selectedOptions[0]?.textContent,
+      prompt: submittedPrompt,
+      connection,
+      transportError,
+      currentRunId,
+      lastSeq,
+      endpoint: selectedProvider() === "lmstudio"
+        ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
+        : "https://openrouter.ai/api/v1/chat/completions",
+    });
 }
 
 function syncWorkbenchViewport(): void {
@@ -469,8 +531,8 @@ function renderChat(viewModel: AgentUXViewModel): void {
     nodes.push(historyUserBubble(lastUserMsg.content));
   }
 
-  // Current in-flight turn
-  if (submittedPrompt) {
+  // Current in-flight turn (skip user bubble in fake mode)
+  if (submittedPrompt && submittedProvider !== "fake") {
     if (conversationHistory.length > 0) nodes.push(turnSeparator());
     nodes.push(chatBubble("user", submittedPrompt, "You"));
   }
@@ -505,9 +567,17 @@ function renderChat(viewModel: AgentUXViewModel): void {
   if (nodes.length === 0) {
     const empty = document.createElement("div");
     empty.className = "chat-empty";
-    empty.textContent = "Ask a question to watch provider chunks become Agent UX events.";
+    empty.textContent = submittedProvider === "fake" || selectedProvider() === "fake"
+      ? "Select a preset and click Run to inspect the full SDK pipeline."
+      : workbenchView() === "flow"
+        ? "Run a prompt to inspect provider chunks, canonical events, runtime state, and rendered UI."
+        : "Ask a question to watch provider chunks become Agent UX events.";
     chatTranscript.replaceChildren(empty);
     return;
+  }
+
+  if (workbenchView() === "flow") {
+    nodes.unshift(renderFlowInspector(viewModel));
   }
 
   chatTranscript.replaceChildren(...nodes);
@@ -520,6 +590,7 @@ function renderChat(viewModel: AgentUXViewModel): void {
 
 function renderAssistantMessage(item: Extract<AgentUXTimelineItem, { kind: "message" }>): HTMLElement {
   const bubble = chatBubble("assistant", "", item.streaming ? "Assistant streaming" : "Assistant");
+  bubble.dataset.itemId = item.id;
   if (item.streaming) {
     bubble.setAttribute("aria-live", "polite");
     bubble.setAttribute("aria-atomic", "false");
@@ -678,6 +749,7 @@ function statusBubble(kind: "reasoning" | "tool" | "artifact" | "error", text: s
 function renderReasoningCard(item: Extract<AgentUXTimelineItem, { kind: "reasoning" }>): HTMLElement {
   const card = stableDetails(item.id, item.open || item.status !== "done");
   card.className = "agent-think-card";
+  card.dataset.itemId = item.id;
 
   const summary = document.createElement("summary");
   const icon = document.createElement("span");
@@ -693,16 +765,130 @@ function renderReasoningCard(item: Extract<AgentUXTimelineItem, { kind: "reasoni
   motionWrap.className = "agent-disclosure-motion";
   const body = document.createElement("div");
   body.className = "think-body";
-  body.textContent = item.summary ?? "Public reasoning status only. Raw chain-of-thought is not rendered.";
+  const status = document.createElement("div");
+  status.className = "think-status";
+  status.append(
+    labeledValue("Status", item.status),
+    labeledValue("Surface", item.summary ? "public summary" : "public status"),
+  );
+  const copy = document.createElement("p");
+  copy.textContent = item.summary
+    ? item.summary
+    : "Reasoning is visible as protocol-safe status. Hidden/private model reasoning is withheld from the UI.";
+  body.append(status, copy);
+  if (workbenchView() === "flow") {
+    const reasoningEvents = events.filter((event) => event.type.startsWith("reasoning."));
+    if (reasoningEvents.length > 0) {
+      body.append(detailBlock("REASONING EVENTS", reasoningEvents.slice(-8)));
+    }
+  }
   motionWrap.append(body);
 
   card.append(summary, motionWrap);
   return card;
 }
 
+function renderFlowInspector(viewModel: AgentUXViewModel): HTMLElement {
+  const panel = document.createElement("section");
+  panel.className = "flow-inspector";
+  panel.setAttribute("aria-label", "Full data flow inspector");
+
+  const header = document.createElement("div");
+  header.className = "flow-inspector-header";
+  const title = document.createElement("h2");
+  title.textContent = "Full data flow";
+  const sub = document.createElement("p");
+  sub.textContent = "Provider output is normalized into canonical Agent UX events, reduced into deterministic state, then rendered as headless view data.";
+  header.append(title, sub);
+
+  const grid = document.createElement("div");
+  grid.className = "flow-grid";
+  const latestEvent = events.at(-1);
+  const latestTextDelta = events.slice().reverse().find((event) => event.type === "text.delta");
+  const latestReasoning = events.slice().reverse().find((event) => event.type.startsWith("reasoning."));
+
+  const currentProvider = submittedProvider ?? selectedProvider();
+  const providerStageDesc = currentProvider === "fake"
+    ? "Fake preset generator (server-side, deterministic)"
+    : currentProvider === "lmstudio"
+      ? "LM Studio OpenAI-compatible stream"
+      : "OpenRouter streaming response";
+  const providerStageData = currentProvider === "fake"
+    ? { provider: "fake", preset: presetInput.value, endpoint: "/api/runs (fake)" }
+    : {
+      provider: currentProvider,
+      model: submittedModel ?? modelSelect.value,
+      endpoint: currentProvider === "lmstudio"
+        ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
+        : "https://openrouter.ai/api/v1/chat/completions",
+    };
+
+  grid.append(
+    flowStage("1", "Provider", providerStageDesc, providerStageData),
+    flowStage("2", "Adapter", currentProvider === "fake"
+      ? "Fake events bypass the adapter — canonical events emitted directly."
+      : "Provider chunks become provider-neutral adapter chunks.", {
+      textDeltaSeen: latestTextDelta !== undefined,
+      reasoningSeen: latestReasoning !== undefined,
+      rawProviderStreamExposedToUI: false,
+    }),
+    flowStage("3", "Canonical event", latestEvent ? latestEvent.type : "No event yet", latestEvent ?? null),
+    flowStage("4", "Runtime", `${events.length} retained events, last seq ${lastSeq ?? "-"}`, {
+      runId: currentRunId ?? viewModel.runId ?? null,
+      status: viewModel.status,
+      deterministicReducer: true,
+      transportStall: connection?.stall ?? null,
+    }),
+    flowStage("5", "Render model", `${viewModel.timeline.length} timeline items`, {
+      messages: viewModel.visibleMessages.length,
+      capabilities: viewModel.capabilities.length,
+      errors: viewModel.errors.length,
+    }),
+    flowStage("6", "UI", "Chat, tool cards, artifacts, capability tray, and debug panes render from view model only.", {
+      reasoningPolicy: "public status/summary only",
+      providerStreamDirectlyRendered: false,
+      currentView: workbenchView(),
+    }),
+  );
+
+  panel.append(header, grid);
+  return panel;
+}
+
+function flowStage(index: string, label: string, summary: string, value: unknown): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "flow-stage-card";
+
+  const top = document.createElement("div");
+  top.className = "flow-stage-top";
+  const number = document.createElement("span");
+  number.className = "flow-stage-index";
+  number.textContent = index;
+  const title = document.createElement("strong");
+  title.textContent = label;
+  top.append(number, title);
+
+  const desc = document.createElement("p");
+  desc.textContent = summary;
+
+  const pre = document.createElement("pre");
+  pre.textContent = stableJSONStringify(value);
+
+  card.append(top, desc, pre);
+  return card;
+}
+
+function labeledValue(label: string, value: string): HTMLElement {
+  const node = document.createElement("span");
+  node.className = "labeled-value";
+  node.textContent = `${label}: ${value}`;
+  return node;
+}
+
 function renderToolCard(item: Extract<AgentUXTimelineItem, { kind: "tool" }>): HTMLElement {
   const card = stableDetails(item.id, item.open || item.status === "awaiting_approval" || item.status === "running");
   card.className = `tool-call-card ${toolTone(item.status)}`;
+  card.dataset.itemId = item.id;
 
   const summary = document.createElement("summary");
   summary.append(statusDot(toolTone(item.status)), toolIcon(item.name), itemTitle(item.title));
@@ -897,9 +1083,13 @@ function renderEvents(): void {
     detailTd.append(detailPre);
     detailTr.append(detailTd);
 
+    const relatedItemId = getEventItemId(firstEvent);
+    if (relatedItemId) tr.dataset.relatedItemId = relatedItemId;
+
     tr.addEventListener("click", () => {
       detailTr.hidden = !detailTr.hidden;
       tr.dataset.expanded = detailTr.hidden ? "false" : "true";
+      if (relatedItemId) highlightTimelineItem(relatedItemId);
     });
 
     tbody.append(tr, detailTr);
@@ -1005,8 +1195,63 @@ function renderDiagnostic(viewModel: AgentUXViewModel): void {
   diagnosticSummary.dataset.state = running ? "pending" : "idle";
 }
 
+function resetSidecarLogs(): void {
+  const makeUnavailable = (text: string) => {
+    const note = document.createElement("div");
+    note.className = "debug-unavailable";
+    note.textContent = text;
+    return note;
+  };
+  providerRawLog.replaceChildren(makeUnavailable("Provider raw capture available in Fake mode after a run completes."));
+  adapterChunksLog.replaceChildren(makeUnavailable("Adapter chunk capture available in Fake mode after a run completes."));
+}
+
+async function fetchAndRenderDebugTraces(runId: string): Promise<void> {
+  try {
+    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/debug`);
+    if (!response.ok) return;
+    const traces = await response.json() as WorkbenchDebugTrace[];
+    renderDebugTracesLog(providerRawLog, traces.filter((t) => t.stage === "provider.raw"), "No provider raw traces for this run.");
+    renderDebugTracesLog(adapterChunksLog, traces.filter((t) => t.stage === "adapter.normalized"), "No adapter chunk traces for this run.");
+  } catch {
+    // Debug traces are optional — silent failure is fine
+  }
+}
+
+function renderDebugTracesLog(container: HTMLElement, traces: WorkbenchDebugTrace[], emptyMsg: string): void {
+  if (traces.length === 0) {
+    const note = document.createElement("div");
+    note.className = "debug-unavailable";
+    note.textContent = emptyMsg;
+    container.replaceChildren(note);
+    return;
+  }
+
+  const nodes: HTMLElement[] = [];
+  for (const trace of traces) {
+    const section = document.createElement("div");
+    section.className = "debug-sidecar-stage";
+    const label = document.createElement("span");
+    label.className = "debug-sidecar-stage-label";
+    label.textContent = trace.stage;
+    const pre = document.createElement("pre");
+    pre.textContent = stableJSONStringify(trace.payload);
+    section.append(label, pre);
+    nodes.push(section);
+  }
+  container.replaceChildren(...nodes);
+}
+
 function renderEndpointReference(): void {
   const provider = selectedProvider();
+  if (provider === "fake") {
+    const note = document.createElement("div");
+    note.className = "endpoint-note";
+    note.textContent = "Fake mode: events generated server-side — no provider endpoint.";
+    endpointList.replaceChildren(note);
+    return;
+  }
+
   const rows = provider === "lmstudio"
     ? [
       ["GET", "/v1/models", "OpenAI-compatible model list"],
@@ -1064,6 +1309,21 @@ function eventKindCategory(type: string): string {
 
 function eventSource(type: string): string {
   return type === "text.delta" || type === "tool.call.args.delta" ? "LLM" : "SDK";
+}
+
+function getEventItemId(event: AgentUXEvent): string | undefined {
+  const p = event.payload as Record<string, unknown>;
+  if (typeof p.textId === "string") return p.textId;
+  if (typeof p.toolCallId === "string") return p.toolCallId;
+  if (typeof p.reasoningId === "string") return p.reasoningId;
+  if (typeof p.artifactId === "string") return p.artifactId;
+  return undefined;
+}
+
+function highlightTimelineItem(itemId: string): void {
+  for (const el of chatTranscript.querySelectorAll<HTMLElement>("[data-item-id]")) {
+    el.classList.toggle("item-highlight", el.dataset.itemId === itemId);
+  }
 }
 
 function withEnterAnimation(el: HTMLElement, id: string): HTMLElement {
@@ -1346,6 +1606,9 @@ function inlineMarkdown(text: string): (HTMLElement | Text)[] {
 }
 
 async function loadModelOptions(): Promise<void> {
+  if (selectedProvider() === "fake") {
+    return;
+  }
   if (selectedProvider() === "lmstudio") {
     renderModelOptions([{
       id: "local-model",
@@ -1419,17 +1682,42 @@ async function fetchJSON<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function applyProviderMode(): void {
-  const lmStudio = selectedProvider() === "lmstudio";
-  lmStudioBaseUrlInput.disabled = !lmStudio;
-  lmStudioUrlField.hidden = !lmStudio;
-  demoToolInput.disabled = lmStudio;
+function applySourceMode(): void {
+  const source = selectedProvider();
+  const isFake = source === "fake";
+  const isLMStudio = source === "lmstudio";
+  const isReal = !isFake;
+
+  fakeControls.hidden = !isFake;
+  realProviderControls.hidden = isFake;
+  demoFlagsRow.hidden = isFake;
+
+  // Clear sidecar tabs whenever the source changes — fake traces don't belong in real-provider view
+  resetSidecarLogs();
+
+  // Reasoning scenario only relevant for reasoning-text preset
+  const reasoningScenarioField = document.getElementById("reasoning-scenario-field");
+  if (reasoningScenarioField) {
+    reasoningScenarioField.hidden = !isFake || presetInput.value !== "reasoning-text";
+  }
+
+  // LM Studio URL
+  lmStudioBaseUrlInput.disabled = !isLMStudio;
+  lmStudioUrlField.hidden = !isLMStudio;
+
+  // Demo tool disabled for LM Studio
+  demoToolInput.disabled = isLMStudio;
+  if (isLMStudio) demoToolInput.checked = false;
+
+  // Reasoning mode: only for OpenRouter
   const reasoningModeField = document.getElementById("reasoning-mode-field");
   const excludeReasoningField = document.getElementById("exclude-reasoning-field");
-  if (reasoningModeField) reasoningModeField.hidden = lmStudio;
-  if (excludeReasoningField) (excludeReasoningField as HTMLElement).hidden = lmStudio;
-  if (lmStudio) {
-    demoToolInput.checked = false;
+  if (reasoningModeField) reasoningModeField.hidden = !isReal || isLMStudio;
+  if (excludeReasoningField) (excludeReasoningField as HTMLElement).hidden = !isReal || isLMStudio;
+
+  // Source tab buttons
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-source-tab]")) {
+    button.setAttribute("aria-pressed", button.dataset.sourceTab === source ? "true" : "false");
   }
 }
 
@@ -1444,7 +1732,14 @@ function selectDebugTab(name: string): void {
 }
 
 function selectedProvider(): ProviderId {
-  return providerSelect.value === "lmstudio" ? "lmstudio" : "openrouter";
+  if (providerSelect.value === "lmstudio") return "lmstudio";
+  if (providerSelect.value === "fake") return "fake";
+  return "openrouter";
+}
+
+function workbenchView(): "chat" | "flow" {
+  const v = selectedProvider() === "fake" ? workbenchViewInput.value : workbenchViewRealInput.value;
+  return v === "flow" ? "flow" : "chat";
 }
 
 function autosizeComposer(): void {
@@ -1500,6 +1795,7 @@ async function submitArtifactAction(artifactId: string, actionId: string, value?
 function renderArtifactItem(item: Extract<AgentUXTimelineItem, { kind: "artifact" }>): HTMLElement {
   const article = document.createElement("article");
   article.className = "artifact-card";
+  article.dataset.itemId = item.id;
 
   const meta = document.createElement("div");
   meta.className = "bubble-meta";

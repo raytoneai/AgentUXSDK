@@ -11,7 +11,8 @@ export function isOpenRouterApiPath(url: string | undefined): boolean {
     pathname === "/api/models" ||
     pathname === "/api/provider-status" ||
     pathname === "/api/client-events" ||
-    pathname === "/agent-ux/client-events";
+    pathname === "/agent-ux/client-events" ||
+    /^\/api\/runs\/[^/]+\/debug$/.test(pathname);
 }
 
 function openRouterApiPlugin(): Plugin {

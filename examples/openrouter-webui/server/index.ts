@@ -34,6 +34,15 @@ import {
   toOpenRouterNormalizedAdapterChunks,
 } from "./agentux-stream";
 import {
+  FAKE_TOOL_NAME,
+  executeFakeWebSearch,
+  runFakePreset,
+  type FakePreset,
+  type FakeRunOptions,
+  type ReasoningScenario,
+  type WorkbenchDebugTrace,
+} from "./fake";
+import {
   DEFAULT_LM_STUDIO_BASE_URL,
   DEFAULT_LM_STUDIO_MODEL,
   streamLMStudioOpenAICompatibleChatCompletions,
@@ -69,6 +78,9 @@ export type RunRequestBody = {
   reasoning?: unknown;
   excludeReasoning?: unknown;
   messages?: unknown;
+  fakePreset?: unknown;
+  reasoningScenario?: unknown;
+  speedMultiplier?: unknown;
 };
 
 export type OpenRouterExampleEnv = {
@@ -80,7 +92,7 @@ export type OpenRouterExampleEnv = {
   excludeReasoning?: boolean;
 };
 
-type RunProvider = "openrouter" | "lmstudio";
+type RunProvider = "fake" | "openrouter" | "lmstudio";
 
 type RunSubscriber = {
   writer: AgentUXSSEWriter;
@@ -148,7 +160,11 @@ const sessions = new Map<string, RunSession>();
 const processedClientEvents = new Map<string, ProcessedClientEvent>();
 const demoToolRegistry = new Map<string, typeof executeDemoOpenRouterTool>([
   [DEMO_OPENROUTER_TOOL_NAME, executeDemoOpenRouterTool],
+  [FAKE_TOOL_NAME, executeFakeWebSearch],
 ]);
+
+// Workbench-only: sidecar debug traces keyed by runId. Not part of the SDK protocol.
+const debugTraces = new Map<string, WorkbenchDebugTrace[]>();
 const demoUIArtifact = {
   schemaVersion: "0.1",
   kind: "form",
@@ -230,6 +246,18 @@ export async function handleApiRequest(
     return true;
   }
 
+  const debugTraceMatch = /^\/api\/runs\/([^/]+)\/debug$/.exec(url.pathname);
+  if (debugTraceMatch) {
+    if (req.method !== "GET") {
+      res.writeHead(405, { Allow: "GET" });
+      res.end("Method Not Allowed");
+      return true;
+    }
+    const traces = debugTraces.get(debugTraceMatch[1] ?? "") ?? [];
+    sendJSON(res, 200, traces);
+    return true;
+  }
+
   if (url.pathname !== "/api/runs") {
     return false;
   }
@@ -267,7 +295,7 @@ export async function handleApiRequest(
     return true;
   }
 
-  if (!prompt) {
+  if (!prompt && provider !== "fake") {
     await sendOneShotEventStream(res, createRunId(), afterSeq, [
       invalidRunRequestChunk("Prompt is required."),
     ]);
@@ -278,6 +306,16 @@ export async function handleApiRequest(
   const runId = createRunId();
   const session = createSession(runId);
   attachSubscriber(req, res, session, afterSeq);
+
+  if (provider === "fake") {
+    startFakeRun(session, {
+      preset: fakePresetValue(body.fakePreset),
+      reasoningScenario: reasoningScenarioValue(body.reasoningScenario),
+      speedMultiplier: positiveNumberValue(body.speedMultiplier, 1),
+    });
+    return true;
+  }
+
   if (demoCapability) {
     startDemoCapabilityRun(session);
     return true;
@@ -289,8 +327,8 @@ export async function handleApiRequest(
   }
 
   const runMessages: OpenRouterChatMessage[] = historyMessages
-    ? [...historyMessages, { role: "user", content: prompt }]
-    : [{ role: "user", content: prompt }];
+    ? [...historyMessages, { role: "user", content: prompt ?? "" }]
+    : [{ role: "user", content: prompt ?? "" }];
 
   if (provider === "lmstudio") {
     startLMStudioRun(session, {
@@ -630,6 +668,42 @@ async function* appendLMStudioRunFinishedChunk(
       },
     };
   }
+}
+
+function startFakeRun(session: RunSession, options: FakeRunOptions): void {
+  if (session.started) return;
+  session.started = true;
+
+  const runId = session.runId;
+  const traces: WorkbenchDebugTrace[] = [];
+  // Set the live array before the async block so a GET /debug arriving after
+  // the terminal SSE event (but before finally) always sees the array.
+  debugTraces.set(runId, traces);
+
+  const abortController = new AbortController();
+  session.abortController = abortController;
+
+  void (async () => {
+    try {
+      await runFakePreset(options, {
+        runId,
+        publish: (event) => publishEvent(session, event),
+        meta: () => nextEventMeta(session),
+        addDebugTraces: (newTraces) => {
+          const relatedSeq = session.events.at(-1)?.seq;
+          for (const t of newTraces) {
+            traces.push(relatedSeq !== undefined ? { ...t, seq: relatedSeq } : t);
+          }
+        },
+        signal: abortController.signal,
+      });
+    } finally {
+      session.abortController = undefined;
+      if (session.pendingToolApprovals.size === 0 && !session.terminal) {
+        closeSession(session);
+      }
+    }
+  })();
 }
 
 function startDemoArtifactRun(session: RunSession): void {
@@ -1346,7 +1420,24 @@ function stringValue(value: unknown): string | undefined {
 }
 
 function providerValue(value: unknown): RunProvider {
-  return value === "lmstudio" ? "lmstudio" : "openrouter";
+  if (value === "lmstudio") return "lmstudio";
+  if (value === "fake") return "fake";
+  return "openrouter";
+}
+
+function fakePresetValue(value: unknown): FakePreset {
+  const valid: FakePreset[] = ["text-only", "reasoning-text", "tool-call", "artifact", "run-error"];
+  return valid.includes(value as FakePreset) ? (value as FakePreset) : "text-only";
+}
+
+function reasoningScenarioValue(value: unknown): ReasoningScenario {
+  const valid: ReasoningScenario[] = ["none", "status", "summary", "status+summary", "synthetic"];
+  return valid.includes(value as ReasoningScenario) ? (value as ReasoningScenario) : "none";
+}
+
+function positiveNumberValue(value: unknown, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
 function booleanValue(value: unknown): boolean {
@@ -1425,6 +1516,7 @@ function pruneSessions(): void {
       return;
     }
     sessions.delete(first);
+    debugTraces.delete(first);
   }
 }
 
