@@ -16,6 +16,7 @@
     "@agent-ux/adapters-openai": "file:../../packages/adapters-openai",
     "@agent-ux/diagnostics": "file:../../packages/diagnostics",
     "@agent-ux/protocol": "file:../../packages/protocol",
+    "@agent-ux/provider-config": "file:../../packages/provider-config",
     "@agent-ux/render-core": "file:../../packages/render-core",
     "@agent-ux/runtime": "file:../../packages/runtime",
     "@agent-ux/transport-sse": "file:../../packages/transport-sse"

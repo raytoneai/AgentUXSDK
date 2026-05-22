@@ -53,6 +53,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@agent-ux/diagnostics": resolve(root, "../../packages/diagnostics/src/index.ts"),
+      "@agent-ux/provider-config": resolve(root, "../../packages/provider-config/src/index.ts"),
     },
   },
   server: {

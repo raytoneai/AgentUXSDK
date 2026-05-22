@@ -4,6 +4,14 @@ import {
   type ReasoningCapability,
   type ReasoningRequestPolicy,
 } from "@agent-ux/adapters-core";
+import {
+  defaultAgentUXProviderConfigs,
+  getAgentUXProviderConfig,
+  validateAgentUXProviderApiKey,
+  type AgentUXModelCapability,
+  type AgentUXProviderConfig,
+  type AgentUXProviderModelOption,
+} from "@agent-ux/provider-config";
 
 export const DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4-flash";
 
@@ -29,98 +37,19 @@ export type OpenRouterModelOption = {
 
 type RawOpenRouterModel = Record<string, unknown>;
 
-export const FALLBACK_OPENROUTER_MODELS: OpenRouterModelOption[] = [
-  {
-    id: DEFAULT_OPENROUTER_MODEL,
-    name: "DeepSeek V4 Flash",
-    family: "DeepSeek",
-    contextLength: 64000,
-    maxOutputTokens: 8192,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["code", "tools"],
-  },
-  {
-    id: "anthropic/claude-sonnet-4",
-    name: "Claude Sonnet 4",
-    family: "Anthropic",
-    contextLength: 200000,
-    maxOutputTokens: 8192,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["vision", "code", "long-context", "tools"],
-  },
-  {
-    id: "anthropic/claude-3.5-sonnet",
-    name: "Claude 3.5 Sonnet",
-    family: "Anthropic",
-    contextLength: 200000,
-    maxOutputTokens: 8192,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["vision", "code", "long-context", "tools"],
-  },
-  {
-    id: "openai/gpt-4o",
-    name: "GPT-4o",
-    family: "OpenAI",
-    contextLength: 128000,
-    maxOutputTokens: 16384,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["vision", "code", "long-context", "tools"],
-  },
-  {
-    id: "openai/gpt-4o-mini",
-    name: "GPT-4o Mini",
-    family: "OpenAI",
-    contextLength: 128000,
-    maxOutputTokens: 16384,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["vision", "long-context", "tools"],
-  },
-  {
-    id: "google/gemini-2.0-flash-exp:free",
-    name: "Gemini 2.0 Flash (Free)",
-    family: "Google",
-    contextLength: 1000000,
-    maxOutputTokens: 8192,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["vision", "long-context", "tools"],
-  },
-  {
-    id: "google/gemini-pro-1.5",
-    name: "Gemini Pro 1.5",
-    family: "Google",
-    contextLength: 2000000,
-    maxOutputTokens: 8192,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["vision", "long-context", "tools"],
-  },
-  {
-    id: "deepseek/deepseek-chat",
-    name: "DeepSeek Chat",
-    family: "DeepSeek",
-    contextLength: 64000,
-    maxOutputTokens: 8192,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["code", "tools"],
-  },
-  {
-    id: "meta-llama/llama-3.1-70b-instruct",
-    name: "Llama 3.1 70B",
-    family: "Meta",
-    contextLength: 131072,
-    maxOutputTokens: 4096,
-    contextLengthSource: "estimated",
-    maxOutputTokensSource: "estimated",
-    capabilities: ["code", "long-context", "tools"],
-  },
-];
+const openRouterModelCapabilities = new Set<OpenRouterModelCapability>([
+  "reasoning",
+  "vision",
+  "code",
+  "long-context",
+  "structured-output",
+  "tools",
+  "web-search",
+]);
+const openRouterProviderConfig = requireOpenRouterProviderConfig();
+
+export const FALLBACK_OPENROUTER_MODELS: OpenRouterModelOption[] =
+  openRouterProviderConfig.models.map(openRouterFallbackModelFromProviderConfig);
 
 export type OpenRouterChatMessage =
   | {
@@ -286,15 +215,46 @@ export type OpenRouterChatStreamOptions = ReasoningAdapterOptions & {
   toolChoice?: OpenRouterToolChoice;
 };
 
+function requireOpenRouterProviderConfig(): AgentUXProviderConfig {
+  const provider = getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "openrouter");
+  if (!provider) {
+    throw new Error("OpenRouter provider config is missing.");
+  }
+  return provider;
+}
+
+function openRouterFallbackModelFromProviderConfig(
+  model: AgentUXProviderModelOption,
+): OpenRouterModelOption {
+  const capabilities = (model.capabilities ?? []).filter(isOpenRouterModelCapability);
+  return {
+    id: model.id,
+    name: model.name,
+    family: model.providerName,
+    contextLength: model.contextLength,
+    maxOutputTokens: model.maxOutputTokens,
+    contextLengthSource: "estimated",
+    maxOutputTokensSource: "estimated",
+    ...(capabilities.length === 0 ? {} : { capabilities }),
+  };
+}
+
+function isOpenRouterModelCapability(
+  capability: AgentUXModelCapability,
+): capability is OpenRouterModelCapability {
+  return openRouterModelCapabilities.has(capability as OpenRouterModelCapability);
+}
+
 export function getOpenRouterApiKeyValidationError(apiKey: string): string | undefined {
-  const trimmed = apiKey.trim();
-  if (trimmed.length === 0) {
+  const errors = validateAgentUXProviderApiKey(openRouterProviderConfig, apiKey);
+  const firstError = errors[0];
+  if (!firstError) {
+    return undefined;
+  }
+  if (apiKey.trim().length === 0) {
     return "OPENROUTER_API_KEY is missing.";
   }
-  if (!trimmed.startsWith("sk-or-")) {
-    return "OPENROUTER_API_KEY should start with sk-or-.";
-  }
-  return undefined;
+  return firstError.message.replace(/^OpenRouter API key/, "OPENROUTER_API_KEY");
 }
 
 export async function fetchOpenRouterModels(options: {

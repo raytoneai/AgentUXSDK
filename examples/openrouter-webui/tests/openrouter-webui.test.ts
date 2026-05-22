@@ -12,6 +12,10 @@ import {
   type AgentUXEvent,
   validateAgentUXEvent,
 } from "@agent-ux/protocol";
+import {
+  defaultAgentUXProviderConfigs,
+  getAgentUXProviderConfig,
+} from "@agent-ux/provider-config";
 import { createAgentUXViewModel } from "@agent-ux/render-core";
 import { createAgentUXRuntime } from "@agent-ux/runtime";
 import {
@@ -280,15 +284,30 @@ describe("openrouter-webui example", () => {
         provider: string;
         source: string;
         warning?: string;
-        models: Array<{ id: string; name: string; family: string }>;
+        models: Array<{
+          id: string;
+          name: string;
+          family: string;
+          contextLength: number;
+          maxOutputTokens: number;
+          contextLengthSource?: string;
+          maxOutputTokensSource?: string;
+        }>;
       }>(response);
+      const openRouterConfig = getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "openrouter");
 
       expect(response.statusCode).toBe(200);
       expect(body.provider).toBe("openrouter");
       expect(body.source).toBe("fallback");
       expect(body.warning).toContain("OPENROUTER_API_KEY");
+      expect(body.models.map((model) => model.id)).toEqual(openRouterConfig?.models.map((model) => model.id));
       expect(body.models.map((model) => model.id)).toContain(DEFAULT_OPENROUTER_MODEL);
       expect(body.models.map((model) => model.id)).toContain("anthropic/claude-sonnet-4");
+      expect(body.models[0]).toMatchObject({
+        family: openRouterConfig?.models[0]?.providerName,
+        contextLengthSource: "estimated",
+        maxOutputTokensSource: "estimated",
+      });
     } finally {
       if (originalApiKey === undefined) {
         delete process.env.OPENROUTER_API_KEY;
