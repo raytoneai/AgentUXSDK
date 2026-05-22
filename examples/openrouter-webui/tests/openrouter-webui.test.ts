@@ -1482,6 +1482,7 @@ describe("openrouter-webui example", () => {
       server = await startOpenRouterExampleServer();
       browser = await ChromiumE2ESession.launch(browserE2EExecutable);
       await browser.open(server.url);
+      await browser.selectProvider("openrouter");
 
       await browser.evaluate(`
         (() => {
@@ -1631,6 +1632,7 @@ describe("openrouter-webui example", () => {
       server = await startOpenRouterExampleServer();
       browser = await ChromiumE2ESession.launch(browserE2EExecutable);
       await browser.open(server.url);
+      await browser.selectProvider("openrouter", { dispatchChange: true });
 
       const loaded = await browser.waitForExpression<{
         options: string[];
@@ -1712,6 +1714,7 @@ describe("openrouter-webui example", () => {
       server = await startOpenRouterExampleServer();
       browser = await ChromiumE2ESession.launch(browserE2EExecutable);
       await browser.open(server.url);
+      await browser.selectProvider("openrouter");
 
       const loaded = await browser.waitForExpression<{
         title: string | null;
@@ -1727,8 +1730,8 @@ describe("openrouter-webui example", () => {
             ? Array.from(provider.options).map((option) => option.value)
             : [];
           return title?.includes("Agent UX Workbench") &&
-            eventTabs.includes("Events") &&
-            eventTabs.includes("ViewModel") &&
+            eventTabs.includes("Canonical events") &&
+            eventTabs.includes("Render model") &&
             providerOptions.includes("openrouter")
             ? { title, eventTabs, providerOptions }
             : false;
@@ -1785,9 +1788,9 @@ describe("openrouter-webui example", () => {
 
       expect(loaded.title).toContain("Agent UX Workbench");
       expect(loaded.eventTabs).toEqual(expect.arrayContaining([
-        "Events",
-        "State",
-        "ViewModel",
+        "Canonical events",
+        "Runtime state",
+        "Render model",
         "Transport",
       ]));
       expect(loaded.providerOptions).toContain("lmstudio");
@@ -1839,6 +1842,7 @@ describe("openrouter-webui example", () => {
       server = await startOpenRouterExampleServer();
       browser = await ChromiumE2ESession.launch(browserE2EExecutable);
       await browser.open(server.url);
+      await browser.selectProvider("openrouter");
 
       await browser.evaluate(`
         (() => {
@@ -2629,6 +2633,28 @@ class ChromiumE2ESession {
     await this.waitForExpression(`
       document.readyState === "complete" && Boolean(document.querySelector("#run-form"))
     `, 10_000);
+  }
+
+  async selectProvider(
+    provider: "fake" | "openrouter" | "lmstudio",
+    options: { dispatchChange?: boolean } = {},
+  ): Promise<void> {
+    await this.evaluate(`
+      (() => {
+        const select = document.querySelector("#provider-select");
+        if (!(select instanceof HTMLSelectElement)) {
+          throw new Error("Provider selector was not found.");
+        }
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(select, ${JSON.stringify(provider)});
+        if (${JSON.stringify(options.dispatchChange === true)}) {
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      })()
+    `);
+    await this.waitForExpression(`
+      document.querySelector("#provider-select")?.value === ${JSON.stringify(provider)}
+    `);
   }
 
   async evaluate<T = unknown>(expression: string): Promise<T> {
