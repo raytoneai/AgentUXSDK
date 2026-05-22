@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl_reasoning_content","object":"chat.completion.chunk","model":"google/gemma-4-31b","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_reasoning_content","object":"chat.completion.chunk","model":"google/gemma-4-31b","choices":[{"index":0,"delta":{"reasoning_content":"workbench raw reasoning_content fragment must not leak"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_reasoning_content","object":"chat.completion.chunk","model":"google/gemma-4-31b","choices":[{"index":0,"delta":{"content":"Local safe answer."},"finish_reason":"stop"}]}
+
+data: [DONE]
+

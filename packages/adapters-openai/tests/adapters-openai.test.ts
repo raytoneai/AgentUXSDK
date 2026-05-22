@@ -12,13 +12,13 @@ import {
   openAIAdapterCapabilities,
 } from "../src/index";
 
-const fixturePath = resolve(
+const fixturesDir = resolve(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../fixtures/provider-chunks/openai-basic.chunks.jsonl",
+  "../../../fixtures/provider-chunks",
 );
 
-function loadFixture(): unknown[] {
-  return readFileSync(fixturePath, "utf8")
+function loadFixture(name: string): unknown[] {
+  return readFileSync(resolve(fixturesDir, name), "utf8")
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
@@ -40,7 +40,7 @@ describe("OpenAI adapter", () => {
 
   it("normalizes recorded mock Responses chunks into canonical Agent UX events", async () => {
     const events = await collectAgentUXAdapterEvents(
-      openAIAdapter.toAgentUXEvents(loadFixture(), {
+      openAIAdapter.toAgentUXEvents(loadFixture("openai-basic.chunks.jsonl"), {
         runId: "run_openai",
         threadId: "thread_openai",
         startingSeq: 10,
@@ -238,10 +238,16 @@ describe("OpenAI adapter", () => {
 
     expect(defaultEvents.map((event) => event.type)).toEqual([
       "run.started",
+      "reasoning.status",
       "text.started",
       "text.delta",
+      "reasoning.finished",
+      "text.finished",
+      "run.finished",
     ]);
     expect(JSON.stringify(defaultEvents)).not.toContain("local raw thinking");
+    expect(defaultEvents.filter((event) => event.type === "reasoning.delta")).toHaveLength(0);
+    expect(defaultEvents.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
     expect(debugEvents.map((event) => event.type)).toEqual([
       "run.started",
       "reasoning.status",
@@ -249,6 +255,9 @@ describe("OpenAI adapter", () => {
       "reasoning.delta",
       "text.started",
       "text.delta",
+      "reasoning.finished",
+      "text.finished",
+      "run.finished",
     ]);
     expect(debugEvents.filter((event) => event.type === "reasoning.delta").map((event) => event.payload))
       .toEqual([
@@ -268,5 +277,65 @@ describe("OpenAI adapter", () => {
         },
       ]);
     expect(debugEvents.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+  });
+
+  it("normalizes OpenAI-compatible Gemma reasoning_content fixture without leaking raw reasoning", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      openAIAdapter.toAgentUXEvents(
+        loadFixture("openai-compatible-gemma-reasoning-tool.chunks.jsonl"),
+        {
+          runId: "run_gemma_reasoning_tool",
+          now: () => 1760000070000,
+        },
+      ),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "reasoning.status",
+      "text.started",
+      "text.delta",
+      "tool.call.started",
+      "tool.call.args.delta",
+      "tool.call.args.delta",
+      "tool.call.awaiting_approval",
+      "reasoning.finished",
+      "text.finished",
+    ]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(events.filter((event) => event.type === "reasoning.delta")).toHaveLength(0);
+    expect(JSON.stringify(events)).not.toContain("raw Gemma reasoning fragment");
+    expect(JSON.stringify(events)).not.toContain("reasoning_content");
+    expect(events.find((event) => event.type === "reasoning.status")?.payload).toEqual({
+      reasoningId: "rsn_openai_compatible",
+      status: "thinking",
+      label: "Reasoning",
+    });
+    expect(events.find((event) => event.type === "reasoning.finished")?.payload).toEqual({
+      reasoningId: "rsn_openai_compatible",
+      collapsedByDefault: true,
+    });
+    expect(events.find((event) => event.type === "text.delta")?.payload).toEqual({
+      textId: "txt_openai_compatible",
+      delta: "I will call the lookup tool.",
+    });
+    expect(events.find((event) => event.type === "tool.call.started")?.payload).toEqual({
+      toolCallId: "call_gemma_lookup",
+      name: "lookup_agent_ux_note",
+      title: "lookup_agent_ux_note",
+      safety: "needs_approval",
+    });
+    expect(
+      events
+        .filter((event) => event.type === "tool.call.args.delta")
+        .map((event) => event.payload.delta)
+        .join(""),
+    ).toBe("{\"query\":\"agent ux\"}");
+    expect(events.find((event) => event.type === "tool.call.awaiting_approval")?.payload)
+      .toEqual({
+        toolCallId: "call_gemma_lookup",
+        prompt: "Tool call is ready for application execution.",
+        argsPreview: { query: "agent ux" },
+      });
   });
 });

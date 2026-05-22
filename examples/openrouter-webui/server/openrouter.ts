@@ -247,6 +247,7 @@ export type OpenRouterChatCompletionChunk = {
         };
       }>;
       reasoning?: string;
+      reasoning_content?: string;
       reasoning_details?: OpenRouterReasoningDetail[] | OpenRouterReasoningDetail | unknown;
       annotations?: unknown;
       images?: unknown;

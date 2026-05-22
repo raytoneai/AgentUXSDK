@@ -23,6 +23,8 @@ export const OPENROUTER_REASONING_ID = "rsn_openrouter";
 
 export type OpenRouterAdapterOptions = {
   model: string;
+  providerName?: string;
+  title?: string;
   executeDemoTools?: boolean;
   demoToolExecutor?: DemoOpenRouterToolExecutor;
 };
@@ -80,10 +82,10 @@ export async function* toOpenRouterNormalizedAdapterChunks(
   yield {
     type: "run.started",
     payload: {
-      title: "OpenRouter chat",
+      title: options.title ?? "OpenRouter chat",
       metadata: {
         provider: {
-          name: "openrouter",
+          name: options.providerName ?? "openrouter",
           model: options.model,
         },
       },
@@ -260,7 +262,10 @@ function openRouterReasoningChunks(
 
   const chunks: Array<AgentUXNormalizedAdapterChunk | undefined> = [];
 
-  if (typeof delta.reasoning === "string" && delta.reasoning.length > 0) {
+  if (
+    (typeof delta.reasoning === "string" && delta.reasoning.length > 0) ||
+    (typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0)
+  ) {
     chunks.push(undefined);
   }
 
@@ -542,7 +547,7 @@ function openRouterRunMetadata(
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   const provider: Record<string, unknown> = {
-    name: "openrouter",
+    name: options.providerName ?? "openrouter",
     model: finishState.model ?? options.model,
   };
   if (finishState.provider !== undefined) {

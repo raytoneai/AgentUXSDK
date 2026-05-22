@@ -1,0 +1,11 @@
+{"type":"message_start","message":{"id":"msg_anthropic_ext_tool","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":34,"output_tokens":0}}}
+{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"raw Anthropic forced-tool thinking fragment must not leak","signature":"raw Anthropic forced-tool signature must not leak"}}
+{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"thinking_delta raw Anthropic forced-tool fragment must not leak"}}
+{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"signature_delta raw Anthropic forced-tool value must not leak"}}
+{"type":"content_block_stop","index":0}
+{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_forced_lookup","name":"lookup_agent_ux_note","input":{}}}
+{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}
+{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"\"extended thinking\"}"}}
+{"type":"content_block_stop","index":1}
+{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":29}}
+{"type":"message_stop"}

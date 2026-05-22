@@ -1,0 +1,7 @@
+{"id":"chatcmpl_gemma_reasoning_tool","object":"chat.completion.chunk","model":"google/gemma-3-27b-it","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+{"id":"chatcmpl_gemma_reasoning_tool","object":"chat.completion.chunk","model":"google/gemma-3-27b-it","choices":[{"index":0,"delta":{"reasoning_content":"raw Gemma reasoning fragment must not leak "},"finish_reason":null}]}
+{"id":"chatcmpl_gemma_reasoning_tool","object":"chat.completion.chunk","model":"google/gemma-3-27b-it","choices":[{"index":0,"delta":{"reasoning_content":"through canonical user output"},"finish_reason":null}]}
+{"id":"chatcmpl_gemma_reasoning_tool","object":"chat.completion.chunk","model":"google/gemma-3-27b-it","choices":[{"index":0,"delta":{"content":"I will call the lookup tool."},"finish_reason":null}]}
+{"id":"chatcmpl_gemma_reasoning_tool","object":"chat.completion.chunk","model":"google/gemma-3-27b-it","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_gemma_lookup","type":"function","function":{"name":"lookup_agent_ux_note","arguments":""}}]},"finish_reason":null}]}
+{"id":"chatcmpl_gemma_reasoning_tool","object":"chat.completion.chunk","model":"google/gemma-3-27b-it","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"query\":"}}]},"finish_reason":null}]}
+{"id":"chatcmpl_gemma_reasoning_tool","object":"chat.completion.chunk","model":"google/gemma-3-27b-it","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"agent ux\"}"}}]},"finish_reason":"tool_calls"}]}

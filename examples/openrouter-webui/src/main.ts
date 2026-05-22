@@ -137,6 +137,7 @@ const eventTimestamps = new Map<number, number>();
 let runStartedAt: number | undefined;
 let runDurationMs: number | undefined;
 let runTotalTokens: number | undefined;
+let runProviderModel: string | undefined;
 
 runtime.subscribe(render);
 promptInput.addEventListener("input", autosizeComposer);
@@ -224,6 +225,7 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     runStartedAt = undefined;
     runDurationMs = undefined;
     runTotalTokens = undefined;
+    runProviderModel = undefined;
     currentRunCaptured = false;
     resetSidecarLogs();
     submittedProvider = selectedProvider();
@@ -261,6 +263,7 @@ async function startRun(options: { resume: boolean }): Promise<void> {
       lastSeq = event.seq;
       events = [...events, event].slice(-500);
       eventTimestamps.set(event.seq, Date.now());
+      runProviderModel = providerModelFromEvent(event) ?? runProviderModel;
       if (event.type === "run.started") {
         runStartedAt = Date.now();
       }
@@ -434,7 +437,10 @@ function syncWorkbenchViewport(): void {
 function renderDebugContext(viewModel: AgentUXViewModel): void {
   const requestedModel = submittedModel ?? modelSelect.value;
   const providerModel = providerReportedModel();
-  const resolvedAlias = providerModel !== undefined && isResolvedModelAlias(requestedModel, providerModel);
+  const resolvedAlias = providerModel !== undefined && (
+    isResolvedModelAlias(requestedModel, providerModel) ||
+    (submittedProvider === "lmstudio" && requestedModel === "local-model")
+  );
   const mismatch = providerModel !== undefined && providerModel !== requestedModel && !resolvedAlias;
   debugContext.dataset.state = mismatch ? "warning" : resolvedAlias ? "resolved" : "idle";
 
@@ -467,21 +473,32 @@ function renderDebugContext(viewModel: AgentUXViewModel): void {
 }
 
 function providerReportedModel(): string | undefined {
+  if (runProviderModel !== undefined) {
+    return runProviderModel;
+  }
   for (const event of events.slice().reverse()) {
-    if (event.type !== "run.finished" && event.type !== "run.started" && event.type !== "run.error") {
-      continue;
+    const model = providerModelFromEvent(event);
+    if (model !== undefined) {
+      return model;
     }
-    const metadata = "metadata" in event.payload ? event.payload.metadata : undefined;
-    if (!isRecord(metadata)) {
-      continue;
-    }
-    const provider = metadata.provider;
-    if (!isRecord(provider)) {
-      continue;
-    }
-    if (typeof provider.model === "string") {
-      return provider.model;
-    }
+  }
+  return undefined;
+}
+
+function providerModelFromEvent(event: AgentUXEvent): string | undefined {
+  if (event.type !== "run.finished" && event.type !== "run.started" && event.type !== "run.error") {
+    return undefined;
+  }
+  const metadata = "metadata" in event.payload ? event.payload.metadata : undefined;
+  if (!isRecord(metadata)) {
+    return undefined;
+  }
+  const provider = metadata.provider;
+  if (!isRecord(provider)) {
+    return undefined;
+  }
+  if (typeof provider.model === "string") {
+    return provider.model;
   }
   return undefined;
 }
@@ -1705,9 +1722,7 @@ function applySourceMode(): void {
   lmStudioBaseUrlInput.disabled = !isLMStudio;
   lmStudioUrlField.hidden = !isLMStudio;
 
-  // Demo tool disabled for LM Studio
-  demoToolInput.disabled = isLMStudio;
-  if (isLMStudio) demoToolInput.checked = false;
+  demoToolInput.disabled = false;
 
   // Reasoning mode: only for OpenRouter
   const reasoningModeField = document.getElementById("reasoning-mode-field");

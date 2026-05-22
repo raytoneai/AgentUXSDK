@@ -10,7 +10,6 @@ import {
   type AgentUXNormalizedAdapterChunk,
   type ReasoningRequestPolicy,
 } from "@agent-ux/adapters-core";
-import { toOpenAINormalizedAdapterChunks } from "@agent-ux/adapters-openai";
 import {
   agentUXEventBuilders,
   validateAgentUXUIArtifact,
@@ -335,6 +334,7 @@ export async function handleApiRequest(
       baseUrl: lmStudioBaseUrl,
       model: model || DEFAULT_LM_STUDIO_MODEL,
       messages: runMessages,
+      demoTool,
     });
   } else {
     startOpenRouterRun(session, {
@@ -583,6 +583,7 @@ function startLMStudioRun(
     baseUrl: string;
     model: string;
     messages: OpenRouterChatMessage[];
+    demoTool?: boolean;
   },
 ): void {
   if (session.started) {
@@ -600,17 +601,21 @@ function startLMStudioRun(
 
     try {
       const chunks = appendLMStudioRunFinishedChunk(
-        toOpenAINormalizedAdapterChunks(
+        toOpenRouterNormalizedAdapterChunks(
           streamLMStudioOpenAICompatibleChatCompletions({
             baseUrl: options.baseUrl,
             model: options.model,
             messages: options.messages,
             signal: abortController.signal,
+            tools: options.demoTool ? DEMO_OPENROUTER_TOOLS : undefined,
+            toolChoice: options.demoTool ? "required" : undefined,
           }),
           {
-            request: "thinking",
-            includeProviderRaw: true,
-            persist: "none",
+            model: options.model,
+            providerName: "lmstudio",
+            title: "LM Studio chat",
+            executeDemoTools: options.demoTool,
+            demoToolExecutor: executeDemoOpenRouterTool,
           },
         ),
         options,

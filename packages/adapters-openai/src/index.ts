@@ -102,14 +102,45 @@ type OpenAIStreamRecord = {
 };
 
 type OpenAICompatibleChatChunk = {
+  usage?: OpenAICompatibleChatUsage;
   choices: Array<{
+    index?: number;
     delta?: {
       role?: string;
       content?: string;
       reasoning_content?: string;
+      tool_calls?: OpenAICompatibleToolCall[];
     };
     finish_reason?: string | null;
   }>;
+};
+
+type OpenAICompatibleChatUsage = {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  completion_tokens_details?: {
+    reasoning_tokens?: number;
+  };
+  total_tokens?: number;
+};
+
+type OpenAICompatibleToolCall = {
+  index?: number;
+  id?: string;
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string;
+  };
+};
+
+type OpenAICompatibleToolCallState = {
+  indexKey: string;
+  toolCallId: string;
+  name: string;
+  argsText: string;
+  started: boolean;
+  completed: boolean;
 };
 
 export const openAIAdapterCapabilities: AgentUXAdapterCapabilities = {
@@ -139,7 +170,11 @@ export async function* toOpenAINormalizedAdapterChunks(
 ): AsyncIterable<AgentUXNormalizedAdapterChunk> {
   const toolArgsById = new Map<string, string>();
   const reasoningSummaryById = new Map<string, string>();
+  const openAICompatibleToolCalls = new Map<string, OpenAICompatibleToolCallState>();
   let openAICompatibleReasoningStarted = false;
+  let openAICompatibleReasoningFinished = false;
+  let openAICompatibleTextOpen = false;
+  let openAICompatibleTextFinished = false;
 
   for await (const rawChunk of normalizeAgentUXAdapterInput(input)) {
     const proxyError = openAIProxyError(rawChunk);
@@ -152,7 +187,7 @@ export async function* toOpenAINormalizedAdapterChunks(
     if (chatChunk) {
       for (const choice of chatChunk.choices) {
         const reasoningDelta = choice.delta?.reasoning_content;
-        if (reasoningDelta && shouldCaptureProviderRawReasoning(reasoningCapture)) {
+        if (typeof reasoningDelta === "string" && reasoningDelta.length > 0) {
           if (!openAICompatibleReasoningStarted) {
             openAICompatibleReasoningStarted = true;
             yield {
@@ -165,20 +200,24 @@ export async function* toOpenAINormalizedAdapterChunks(
             };
           }
 
-          yield {
-            type: "reasoning.delta",
-            payload: {
-              reasoningId: "rsn_openai_compatible",
-              kind: "debug_raw",
-              delta: reasoningDelta,
-              providerRaw: true,
-              format: "plain",
-            },
-          };
+          if (shouldCaptureProviderRawReasoning(reasoningCapture)) {
+            yield {
+              type: "reasoning.delta",
+              payload: {
+                reasoningId: "rsn_openai_compatible",
+                kind: "debug_raw",
+                delta: reasoningDelta,
+                providerRaw: true,
+                format: "plain",
+              },
+            };
+          }
         }
 
         const contentDelta = choice.delta?.content;
         if (contentDelta) {
+          openAICompatibleTextOpen = true;
+          openAICompatibleTextFinished = false;
           yield {
             type: "text.delta",
             messageId: "msg_openai_compatible",
@@ -187,6 +226,42 @@ export async function* toOpenAINormalizedAdapterChunks(
               delta: contentDelta,
             },
           };
+        }
+
+        for (const toolCall of choice.delta?.tool_calls ?? []) {
+          yield* openAICompatibleToolCallChunks(
+            toolCall,
+            choice.index,
+            openAICompatibleToolCalls,
+          );
+        }
+
+        if (typeof choice.finish_reason === "string") {
+          if (choice.finish_reason === "tool_calls") {
+            for (const toolCall of openAICompatibleToolCalls.values()) {
+              if (!toolCall.completed) {
+                toolCall.completed = true;
+                yield openAICompatibleToolAwaitingApprovalChunk(toolCall);
+              }
+            }
+          }
+
+          if (openAICompatibleReasoningStarted && !openAICompatibleReasoningFinished) {
+            openAICompatibleReasoningFinished = true;
+            yield openAICompatibleReasoningFinishedChunk();
+          }
+
+          if (openAICompatibleTextOpen && !openAICompatibleTextFinished) {
+            openAICompatibleTextFinished = true;
+            yield openAICompatibleTextFinishedChunk();
+          }
+
+          if (choice.finish_reason !== "tool_calls") {
+            yield {
+              type: "run.finished",
+              payload: openAICompatibleRunFinishedPayload(chatChunk.usage),
+            };
+          }
         }
       }
       continue;
@@ -417,6 +492,118 @@ function runFinishedPayload(
   };
 }
 
+function* openAICompatibleToolCallChunks(
+  toolCall: OpenAICompatibleToolCall,
+  choiceIndex: number | undefined,
+  states: Map<string, OpenAICompatibleToolCallState>,
+): Iterable<AgentUXNormalizedAdapterChunk> {
+  const indexKey = openAICompatibleToolIndexKey(choiceIndex, toolCall.index);
+  const existing = states.get(indexKey);
+  const toolCallId = toolCall.id ?? existing?.toolCallId ?? indexKey;
+  const name = toolCall.function?.name ?? existing?.name ?? "openai_tool";
+  const state: OpenAICompatibleToolCallState = {
+    indexKey,
+    toolCallId,
+    name,
+    argsText: existing?.argsText ?? "",
+    started: existing?.started ?? false,
+    completed: existing?.completed ?? false,
+  };
+  states.set(indexKey, state);
+
+  if (!state.started) {
+    state.started = true;
+    yield {
+      type: "tool.call.started",
+      payload: {
+        toolCallId,
+        name,
+        title: name,
+        safety: "needs_approval",
+      },
+    };
+  }
+
+  const argsDelta = toolCall.function?.arguments;
+  if (typeof argsDelta === "string" && argsDelta.length > 0) {
+    state.argsText += argsDelta;
+    yield {
+      type: "tool.call.args.delta",
+      payload: {
+        toolCallId,
+        delta: argsDelta,
+        format: "json-fragment",
+      },
+    };
+  }
+}
+
+function openAICompatibleToolAwaitingApprovalChunk(
+  state: OpenAICompatibleToolCallState,
+): AgentUXNormalizedAdapterChunk {
+  const parsed = parseToolArgsString(state.argsText);
+  const payload: Extract<
+    AgentUXNormalizedAdapterChunk,
+    { type: "tool.call.awaiting_approval" }
+  >["payload"] = {
+    toolCallId: state.toolCallId,
+    prompt: "Tool call is ready for application execution.",
+  };
+
+  if (parsed.ok) {
+    payload.argsPreview = parsed.value;
+  }
+
+  return {
+    type: "tool.call.awaiting_approval",
+    payload,
+  };
+}
+
+function openAICompatibleReasoningFinishedChunk(): AgentUXNormalizedAdapterChunk {
+  return {
+    type: "reasoning.finished",
+    payload: {
+      reasoningId: "rsn_openai_compatible",
+      collapsedByDefault: true,
+    },
+  };
+}
+
+function openAICompatibleTextFinishedChunk(): AgentUXNormalizedAdapterChunk {
+  return {
+    type: "text.finished",
+    messageId: "msg_openai_compatible",
+    payload: {
+      textId: "txt_openai_compatible",
+    },
+  };
+}
+
+function openAICompatibleRunFinishedPayload(
+  usage: OpenAICompatibleChatUsage | undefined,
+): Extract<AgentUXNormalizedAdapterChunk, { type: "run.finished" }>["payload"] {
+  if (usage === undefined) {
+    return {};
+  }
+
+  return {
+    usage: usageFromTokenCounts({
+      inputTokens: usage.prompt_tokens,
+      outputTokens: usage.completion_tokens,
+      reasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
+      totalTokens: usage.total_tokens,
+    }),
+  };
+}
+
+function openAICompatibleToolIndexKey(
+  choiceIndex: number | undefined,
+  toolIndex: number | undefined,
+): string {
+  return `openai_compatible_tool_${choiceIndex ?? 0}_${toolIndex ?? 0}`;
+}
+
 function parseToolArgsString(raw: string): { ok: true; value: unknown } | { ok: false } {
   try {
     return { ok: true, value: JSON.parse(raw) };
@@ -548,7 +735,12 @@ function openAICompatibleChatChunk(value: unknown): OpenAICompatibleChatChunk | 
   }
 
   const choices = value.choices.filter(isOpenAICompatibleChoice);
-  return choices.length > 0 ? { choices } : undefined;
+  return choices.length > 0
+    ? {
+        choices,
+        usage: isRecord(value.usage) ? value.usage : undefined,
+      }
+    : undefined;
 }
 
 function isOpenAICompatibleChoice(
@@ -580,7 +772,8 @@ function isOpenAICompatibleDelta(value: unknown): value is NonNullable<
   return (
     typeof value.role === "string" ||
     typeof value.content === "string" ||
-    typeof value.reasoning_content === "string"
+    typeof value.reasoning_content === "string" ||
+    Array.isArray(value.tool_calls)
   );
 }
 

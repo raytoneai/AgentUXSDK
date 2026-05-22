@@ -1,7 +1,13 @@
-import type { OpenRouterChatMessage } from "./openrouter";
+import type {
+  OpenRouterChatCompletionChunk,
+  OpenRouterChatCompletionTool,
+  OpenRouterChatMessage,
+  OpenRouterToolChoice,
+} from "./openrouter";
 
 export const DEFAULT_LM_STUDIO_BASE_URL = "http://127.0.0.1:1234/v1";
 export const DEFAULT_LM_STUDIO_MODEL = "local-model";
+const DEFAULT_LM_STUDIO_MAX_TOKENS = 1024;
 
 export type LMStudioChatStreamOptions = {
   baseUrl?: string;
@@ -9,6 +15,8 @@ export type LMStudioChatStreamOptions = {
   messages: OpenRouterChatMessage[];
   signal?: AbortSignal;
   fetchFn?: typeof fetch;
+  tools?: OpenRouterChatCompletionTool[];
+  toolChoice?: OpenRouterToolChoice | "required";
 };
 
 export class LMStudioRequestError extends Error {
@@ -27,20 +35,28 @@ export class LMStudioRequestError extends Error {
 
 export async function* streamLMStudioOpenAICompatibleChatCompletions(
   options: LMStudioChatStreamOptions,
-): AsyncIterable<unknown> {
+): AsyncIterable<OpenRouterChatCompletionChunk> {
   const fetchImpl = options.fetchFn ?? fetch;
   const endpoint = `${normalizeLMStudioBaseUrl(options.baseUrl)}/chat/completions`;
+  const body: Record<string, unknown> = {
+    model: options.model,
+    max_tokens: DEFAULT_LM_STUDIO_MAX_TOKENS,
+    messages: options.messages,
+    stream: true,
+  };
+
+  if (options.tools && options.tools.length > 0) {
+    body.tools = options.tools;
+    body.tool_choice = options.toolChoice ?? "auto";
+  }
+
   const response = await fetchImpl(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
     signal: options.signal,
-    body: JSON.stringify({
-      model: options.model,
-      messages: options.messages,
-      stream: true,
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {
@@ -70,7 +86,7 @@ function normalizeLMStudioBaseUrl(baseUrl: string | undefined): string {
   return value.replace(/\/+$/, "");
 }
 
-async function* parseOpenAICompatibleSSE(input: AsyncIterable<string>): AsyncIterable<unknown> {
+async function* parseOpenAICompatibleSSE(input: AsyncIterable<string>): AsyncIterable<OpenRouterChatCompletionChunk> {
   let buffer = "";
   let dataLines: string[] = [];
 
@@ -143,7 +159,7 @@ function dispatchSSELine(
   dataLines: string[],
 ): {
   dataLines: string[];
-  chunk?: unknown;
+  chunk?: OpenRouterChatCompletionChunk;
   done?: boolean;
 } {
   if (line === "") {
@@ -170,12 +186,12 @@ function dispatchSSELine(
   return { dataLines };
 }
 
-function parseSSEData(data: string): { chunk?: unknown; done?: boolean } {
+function parseSSEData(data: string): { chunk?: OpenRouterChatCompletionChunk; done?: boolean } {
   if (data === "[DONE]") {
     return { done: true };
   }
 
-  return { chunk: JSON.parse(data) as unknown };
+  return { chunk: JSON.parse(data) as OpenRouterChatCompletionChunk };
 }
 
 function stripCarriageReturn(line: string): string {

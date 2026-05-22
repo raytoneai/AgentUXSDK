@@ -87,13 +87,11 @@ describe("Anthropic adapter", () => {
     expect(events.every((event) => event.threadId === "thread_anthropic")).toBe(true);
     expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
 
-    const userVisibleJson = JSON.stringify(
-      events.filter((event) => event.visibility === undefined || event.visibility === "user"),
-    );
-    expect(userVisibleJson).not.toContain("private Anthropic thinking");
-    expect(userVisibleJson).not.toContain("private Anthropic signature");
-    expect(userVisibleJson).not.toContain("raw private Anthropic thinking");
-    expect(userVisibleJson).not.toContain("raw private Anthropic signature");
+    const eventsJson = JSON.stringify(events);
+    expect(eventsJson).not.toContain("private Anthropic thinking");
+    expect(eventsJson).not.toContain("private Anthropic signature");
+    expect(eventsJson).not.toContain("raw private Anthropic thinking");
+    expect(eventsJson).not.toContain("raw private Anthropic signature");
     expect(events.filter((event) => event.type === "reasoning.summary")).toHaveLength(0);
 
     expect(events.find((event) => event.type === "run.started")?.payload).toEqual({
@@ -277,5 +275,91 @@ describe("Anthropic adapter", () => {
     );
 
     expect(events).toEqual([]);
+  });
+
+  it("normalizes /v1/messages extended thinking text-only fixture without exposing raw thinking", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      anthropicAdapter.toAgentUXEvents(
+        loadFixture("anthropic-messages-extended-thinking-text.chunks.jsonl"),
+        {
+          runId: "run_anthropic_extended_text",
+          now: () => 1760000080000,
+        },
+      ),
+    );
+    const eventsJson = JSON.stringify(events);
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "reasoning.status",
+      "reasoning.finished",
+      "text.started",
+      "text.delta",
+      "text.finished",
+      "run.finished",
+    ]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(eventsJson).not.toContain("raw Anthropic text-only thinking fragment");
+    expect(eventsJson).not.toContain("thinking_delta");
+    expect(eventsJson).not.toContain("signature_delta");
+    expect(eventsJson).not.toContain("signature");
+    expect(events.find((event) => event.type === "text.delta")?.payload).toEqual({
+      textId: "txt_msg_anthropic_ext_text_1",
+      delta: "Stable text answer.",
+    });
+    expect(events.at(-1)?.payload).toEqual({
+      usage: {
+        inputTokens: 21,
+        outputTokens: 17,
+        totalTokens: 38,
+      },
+      metadata: {
+        provider: {
+          name: "anthropic",
+          stopReason: "end_turn",
+        },
+      },
+    });
+  });
+
+  it("normalizes /v1/messages extended thinking forced tool fixture without exposing raw thinking", async () => {
+    const events = await collectAgentUXAdapterEvents(
+      anthropicAdapter.toAgentUXEvents(
+        loadFixture("anthropic-messages-extended-thinking-forced-tool.chunks.jsonl"),
+        {
+          runId: "run_anthropic_extended_tool",
+          now: () => 1760000080000,
+        },
+      ),
+    );
+    const eventsJson = JSON.stringify(events);
+
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "reasoning.status",
+      "reasoning.finished",
+      "tool.call.started",
+      "tool.call.args.delta",
+      "tool.call.args.delta",
+      "tool.call.awaiting_approval",
+      "run.finished",
+    ]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(eventsJson).not.toContain("raw Anthropic forced-tool thinking fragment");
+    expect(eventsJson).not.toContain("thinking_delta");
+    expect(eventsJson).not.toContain("signature_delta");
+    expect(eventsJson).not.toContain("signature");
+    expect(events.find((event) => event.type === "tool.call.started")?.payload).toEqual({
+      toolCallId: "toolu_forced_lookup",
+      name: "lookup_agent_ux_note",
+      title: "lookup_agent_ux_note",
+      safety: "safe",
+    });
+    expect(events.find((event) => event.type === "tool.call.awaiting_approval")?.payload)
+      .toEqual({
+        toolCallId: "toolu_forced_lookup",
+        prompt: "Tool call is ready for application execution.",
+        argsPreview: { query: "extended thinking" },
+      });
   });
 });

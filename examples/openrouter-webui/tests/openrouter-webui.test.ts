@@ -61,6 +61,14 @@ const toolContinuationFixturePath = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "fixtures/openrouter-tool-continuation.sse",
 );
+const lmStudioToolFixturePath = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixtures/lmstudio-tool-call.sse",
+);
+const lmStudioReasoningContentFixturePath = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixtures/lmstudio-reasoning-content.sse",
+);
 const exampleRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const finalToolContinuationAnswer = "Agent UX tool events are normalized before the UI updates.";
 const browserE2EExecutable = findChromiumExecutable();
@@ -88,6 +96,12 @@ async function loadFixtureChunks() {
 async function loadToolFixtureChunks() {
   return collect(parseOpenRouterChatCompletionSSE(
     stringToAsyncChunks(readFileSync(toolFixturePath, "utf8")),
+  ));
+}
+
+async function loadLMStudioReasoningContentFixtureChunks() {
+  return collect(parseOpenRouterChatCompletionSSE(
+    stringToAsyncChunks(readFileSync(lmStudioReasoningContentFixturePath, "utf8")),
   ));
 }
 
@@ -336,9 +350,9 @@ describe("openrouter-webui example", () => {
       requestBody = JSON.parse(String(init?.body ?? "{}"));
 
       return new Response([
-        'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}',
-        'data: {"choices":[{"delta":{"content":"Local "},"finish_reason":null}]}',
-        'data: {"choices":[{"delta":{"content":"answer."},"finish_reason":"stop"}]}',
+        'data: {"id":"chatcmpl_local","object":"chat.completion.chunk","model":"google/gemma-4-31b","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',
+        'data: {"id":"chatcmpl_local","object":"chat.completion.chunk","model":"google/gemma-4-31b","choices":[{"index":0,"delta":{"content":"Local "},"finish_reason":null}]}',
+        'data: {"id":"chatcmpl_local","object":"chat.completion.chunk","model":"google/gemma-4-31b","choices":[{"index":0,"delta":{"content":"answer."},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}',
         "data: [DONE]",
         "",
       ].join("\n\n"), { status: 200 });
@@ -359,6 +373,7 @@ describe("openrouter-webui example", () => {
       expect(requestUrl).toBe("http://127.0.0.1:1234/v1/chat/completions");
       expect(requestBody).toMatchObject({
         model: "loaded-local-model",
+        max_tokens: 1024,
         stream: true,
         messages: [{ role: "user", content: "local chat" }],
       });
@@ -372,6 +387,65 @@ describe("openrouter-webui example", () => {
       ]);
       expect(viewModel.status).toBe("finished");
       expect(viewModel.visibleMessages[0].text).toBe("Local answer.");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("streams LM Studio OpenAI-compatible tool calls through the SDK adapter path", async () => {
+    const originalFetch = globalThis.fetch;
+    const request = new FakeRequest({
+      provider: "lmstudio",
+      prompt: "use the demo tool",
+      model: "local-model",
+      lmStudioBaseUrl: "http://127.0.0.1:1234/v1",
+      demoTool: true,
+    });
+    const response = new FakeResponse();
+    let requestBody: Record<string, unknown> | undefined;
+
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBody = JSON.parse(String(init?.body ?? "{}"));
+
+      return new Response(readFileSync(lmStudioToolFixturePath, "utf8"), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      await handleApiRequest(
+        request as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => response.writableEnded);
+
+      const events = eventsFromSSE(response.chunks.join(""));
+      expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+      expect(requestBody).toMatchObject({
+        model: "local-model",
+        tool_choice: "required",
+      });
+      expect(Array.isArray(requestBody?.tools)).toBe(true);
+      expect(events.map((event) => event.type)).toEqual([
+        "run.started",
+        "tool.call.started",
+        "tool.call.args.delta",
+        "tool.call.running",
+        "tool.call.result",
+        "tool.call.finished",
+        "run.finished",
+      ]);
+      expect(events.find((event) => event.type === "tool.call.running")?.payload)
+        .toEqual({
+          toolCallId: "call_local",
+          args: { query: "streaming" },
+        });
+      expect(events.find((event) => event.type === "tool.call.result")?.payload)
+        .toMatchObject({
+          toolCallId: "call_local",
+          result: {
+            query: "streaming",
+          },
+          resultPreview: "Demo note for streaming",
+        });
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -458,6 +532,54 @@ describe("openrouter-webui example", () => {
     }).timeline[0]).toMatchObject({
       kind: "reasoning",
       summary: "Public summary.",
+    });
+  });
+
+  it("maps workbench OpenAI-compatible reasoning_content without leaking raw reasoning", async () => {
+    const chunks = await loadLMStudioReasoningContentFixtureChunks();
+    const normalized = await collect(toOpenRouterNormalizedAdapterChunks(chunks, {
+      model: "local-model",
+      providerName: "lmstudio",
+      title: "LM Studio chat",
+    }));
+    const events = await collect(streamOpenRouterAgentUXEvents(chunks, {
+      runId: "run_lmstudio_reasoning",
+      now: () => 1760000200000,
+    }, {
+      model: "local-model",
+      providerName: "lmstudio",
+      title: "LM Studio chat",
+    }));
+
+    expect(normalized.map((chunk) => chunk.type)).toEqual([
+      "run.started",
+      "reasoning.status",
+      "text.delta",
+      "reasoning.finished",
+      "run.finished",
+    ]);
+    expect(events.map((event) => event.type)).toEqual([
+      "run.started",
+      "reasoning.status",
+      "text.started",
+      "text.delta",
+      "reasoning.finished",
+      "text.finished",
+      "run.finished",
+    ]);
+    expect(events.every((event) => validateAgentUXEvent(event).ok)).toBe(true);
+    expect(JSON.stringify(normalized)).not.toContain("workbench raw reasoning_content fragment");
+    expect(JSON.stringify(normalized)).not.toContain("reasoning_content");
+    expect(JSON.stringify(events)).not.toContain("workbench raw reasoning_content fragment");
+    expect(JSON.stringify(events)).not.toContain("reasoning_content");
+    expect(events.find((event) => event.type === "reasoning.status")?.payload).toEqual({
+      reasoningId: "rsn_openrouter",
+      status: "thinking",
+      label: "Reasoning",
+    });
+    expect(events.find((event) => event.type === "text.delta")?.payload).toEqual({
+      textId: "openrouter_text",
+      delta: "Local safe answer.",
     });
   });
 
