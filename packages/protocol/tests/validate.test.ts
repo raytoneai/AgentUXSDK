@@ -209,6 +209,24 @@ describe("validateAgentUXEvent", () => {
     expect(validateAgentUXEvent(heartbeat)).toEqual({ ok: true, event: heartbeat });
   });
 
+  it("accepts budget cap awaiting input with governance metadata", () => {
+    const waiting = agentUXEventBuilders.runAwaitingInput(meta, {
+      reason: "budget_cap_reached",
+      message: "Token budget reached. Continue?",
+      metadata: {
+        budget: 1_000,
+        observed: 1_128,
+        dimension: "tokens",
+      },
+      resume: {
+        allowed: true,
+        prompt: "Continue beyond the token budget?",
+      },
+    });
+
+    expect(validateAgentUXEvent(waiting)).toEqual({ ok: true, event: waiting });
+  });
+
   it("rejects invalid awaiting input and assessment shapes", () => {
     const waiting = agentUXEventBuilders.runAwaitingInput(meta, {
       reason: "verification_failed",
@@ -227,7 +245,8 @@ describe("validateAgentUXEvent", () => {
       errors: expect.arrayContaining([
         {
           path: "$.payload.reason",
-          message: "reason must be one of: verification_failed, max_iterations, stuck, external.",
+          message:
+            "reason must be one of: verification_failed, max_iterations, stuck, external, budget_cap_reached.",
         },
       ]),
     });
@@ -258,6 +277,59 @@ describe("validateAgentUXEvent", () => {
         {
           path: "$.payload.resume.allowed",
           message: "allowed must be a boolean.",
+        },
+      ]),
+    });
+  });
+
+  it("rejects budget cap awaiting input without complete governance metadata", () => {
+    const waiting = agentUXEventBuilders.runAwaitingInput(meta, {
+      reason: "budget_cap_reached",
+      metadata: {
+        budget: 1_000,
+        observed: 1_128,
+        dimension: "tokens",
+      },
+      resume: { allowed: true },
+    });
+
+    expect(validateAgentUXEvent({
+      ...waiting,
+      payload: { ...waiting.payload, metadata: undefined },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.metadata",
+          message:
+            "metadata must be an object with budget, observed, and dimension when reason is budget_cap_reached.",
+        },
+      ]),
+    });
+    expect(validateAgentUXEvent({
+      ...waiting,
+      payload: {
+        ...waiting.payload,
+        metadata: {
+          budget: "1000",
+          observed: null,
+          dimension: "requests",
+        },
+      },
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.metadata.budget",
+          message: "budget must be a number.",
+        },
+        {
+          path: "$.payload.metadata.observed",
+          message: "observed must be a number.",
+        },
+        {
+          path: "$.payload.metadata.dimension",
+          message: "dimension must be one of: tokens, cost, reasoning, webSearch.",
         },
       ]),
     });

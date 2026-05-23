@@ -772,6 +772,8 @@ function awaitingTitle(reason: NonNullable<AgentUXViewModel["awaitingInput"]>["r
       return "Agent appears stuck";
     case "external":
       return "Waiting on external input";
+    case "budget_cap_reached":
+      return "Budget cap reached";
   }
 }
 

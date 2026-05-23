@@ -323,6 +323,42 @@ describe("Agent UX runtime reducer behavior", () => {
     expect(resumedState.runs.run_inline?.messages.msg_resume?.status).toBe("streaming");
   });
 
+  it("preserves budget cap awaiting input metadata on the pause state", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), {}),
+      agentUXEventBuilders.runAwaitingInput(meta(2), {
+        reason: "budget_cap_reached",
+        message: "Token budget reached. Continue?",
+        metadata: {
+          budget: 1_000,
+          observed: 1_128,
+          dimension: "tokens",
+        },
+        resume: {
+          allowed: true,
+          prompt: "Continue beyond the token budget?",
+        },
+      }),
+    ]);
+
+    expect(state.runs.run_inline).toMatchObject({
+      status: "awaiting_input",
+      awaitingInput: {
+        reason: "budget_cap_reached",
+        message: "Token budget reached. Continue?",
+        metadata: {
+          budget: 1_000,
+          observed: 1_128,
+          dimension: "tokens",
+        },
+        resume: {
+          allowed: true,
+          prompt: "Continue beyond the token budget?",
+        },
+      },
+    });
+  });
+
   it("finishes directly from awaiting_input without notifying a transient running state", () => {
     const runtime = createAgentUXRuntime();
     const seen: string[] = [];

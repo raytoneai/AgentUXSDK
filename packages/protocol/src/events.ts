@@ -71,6 +71,13 @@ export const RUN_AWAITING_INPUT_REASONS = [
   "max_iterations",
   "stuck",
   "external",
+  "budget_cap_reached",
+] as const;
+export const BUDGET_CAP_DIMENSIONS = [
+  "tokens",
+  "cost",
+  "reasoning",
+  "webSearch",
 ] as const;
 export const ASSESSMENT_OUTCOMES = [
   "success",
@@ -122,6 +129,7 @@ export type RunErrorCategory = typeof RUN_ERROR_CATEGORIES[number];
 export type StepKind = typeof STEP_KINDS[number];
 export type TerminalStatus = typeof TERMINAL_STATUSES[number];
 export type RunAwaitingInputReason = typeof RUN_AWAITING_INPUT_REASONS[number];
+export type BudgetCapDimension = typeof BUDGET_CAP_DIMENSIONS[number];
 export type AgentUXAssessmentOutcome = typeof ASSESSMENT_OUTCOMES[number];
 export type StepScopeKind = typeof STEP_SCOPE_KINDS[number];
 export type TextRole = typeof TEXT_ROLES[number];
@@ -177,6 +185,12 @@ export type AgentUXPayloadWithMetadata = {
   metadata?: AgentUXPayloadMetadata;
 };
 
+export type AgentUXBudgetCapMetadata = AgentUXPayloadMetadata & {
+  budget: number;
+  observed: number;
+  dimension: BudgetCapDimension;
+};
+
 export type AgentUXAssessmentCheck = {
   key: string;
   label: string;
@@ -224,8 +238,7 @@ export type RunErrorPayload = AgentUXPayloadWithMetadata & {
   raw?: unknown;
 };
 
-export type RunAwaitingInputPayload = AgentUXPayloadWithMetadata & {
-  reason: RunAwaitingInputReason;
+export type RunAwaitingInputPayloadBase = {
   message?: string;
   assessment?: AgentUXAssessment;
   resume?: {
@@ -233,6 +246,15 @@ export type RunAwaitingInputPayload = AgentUXPayloadWithMetadata & {
     prompt?: string;
   };
 };
+
+export type RunAwaitingInputPayload =
+  | (AgentUXPayloadWithMetadata & RunAwaitingInputPayloadBase & {
+      reason: Exclude<RunAwaitingInputReason, "budget_cap_reached">;
+    })
+  | (RunAwaitingInputPayloadBase & {
+      reason: "budget_cap_reached";
+      metadata: AgentUXBudgetCapMetadata;
+    });
 
 export type StepStartedPayload = AgentUXPayloadWithMetadata & {
   stepId: string;

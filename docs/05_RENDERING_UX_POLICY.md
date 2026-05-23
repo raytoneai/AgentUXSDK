@@ -94,8 +94,9 @@ export type AgentUXViewModel = {
   status: "idle" | "running" | "awaiting_input" | "stalled" | "finished" | "error";
   assessment?: AgentUXAssessment;
   awaitingInput?: {
-    reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+    reason: "verification_failed" | "max_iterations" | "stuck" | "external" | "budget_cap_reached";
     message?: string;
+    metadata?: AgentUXPayloadMetadata;
     resume?: { allowed: boolean; prompt?: string };
   };
   timeline: AgentUXTimelineItem[];
@@ -128,7 +129,7 @@ export type AgentUXTimelineItem =
 
 `groupTimelineByScope(timeline)` can nest step timeline items by `step.scope.parentStepId`. This keeps loop iteration, verification, and compaction display as renderer structure rather than protocol event families.
 
-`awaiting_input` should be displayed as a paused/resumable run state, not as a terminal error. The view model surfaces the latest `assessment` so UIs can show required failed checks separately from optional soft warnings.
+`awaiting_input` should be displayed as a paused/resumable run state, not as a terminal error. The view model surfaces the latest `assessment` so UIs can show required failed checks separately from optional soft warnings. Budget cap pauses retain `{ budget, observed, dimension }` on `awaitingInput.metadata`; renderers may display those values, but should not invent a separate terminal budget event.
 
 ## Reasoning UX
 

@@ -222,6 +222,7 @@ export type AgentUXCapabilityState = {
 export type AgentUXAwaitingInputState = {
   reason: Extract<AgentUXEvent, { type: "run.awaiting_input" }>["payload"]["reason"];
   message?: string;
+  metadata?: AgentUXPayloadMetadata;
   resume?: Extract<AgentUXEvent, { type: "run.awaiting_input" }>["payload"]["resume"];
   createdAt: number;
   visibility?: AgentUXVisibility;
@@ -1535,6 +1536,7 @@ function awaitingInputToState(
   return {
     reason: event.payload.reason,
     message: event.payload.message,
+    metadata: event.payload.metadata,
     resume: event.payload.resume,
     createdAt: event.ts,
     ...visibilityProperty(event.visibility),

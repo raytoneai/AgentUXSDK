@@ -208,11 +208,16 @@ describe("Agent UX render-core view model", () => {
     const state = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), { title: "Needs input" }),
       agentUXEventBuilders.runAwaitingInput(meta(2), {
-        reason: "max_iterations",
-        message: "Reached the iteration limit.",
+        reason: "budget_cap_reached",
+        message: "Token budget reached. Continue?",
+        metadata: {
+          budget: 1_000,
+          observed: 1_128,
+          dimension: "tokens",
+        },
         assessment: {
           outcome: "needs_user_decision",
-          summary: "Reached the iteration limit.",
+          summary: "Token budget reached.",
         },
         resume: { allowed: true },
       }),
@@ -224,11 +229,16 @@ describe("Agent UX render-core view model", () => {
       status: "awaiting_input",
       assessment: {
         outcome: "needs_user_decision",
-        summary: "Reached the iteration limit.",
+        summary: "Token budget reached.",
       },
       awaitingInput: {
-        reason: "max_iterations",
-        message: "Reached the iteration limit.",
+        reason: "budget_cap_reached",
+        message: "Token budget reached. Continue?",
+        metadata: {
+          budget: 1_000,
+          observed: 1_128,
+          dimension: "tokens",
+        },
         resume: { allowed: true },
       },
     });

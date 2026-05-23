@@ -64,8 +64,9 @@ export type AgentUXRunState = {
   lastSeq: number;
   assessment?: AgentUXAssessment;
   awaitingInput?: {
-    reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+    reason: "verification_failed" | "max_iterations" | "stuck" | "external" | "budget_cap_reached";
     message?: string;
+    metadata?: AgentUXPayloadMetadata;
     resume?: { allowed: boolean; prompt?: string };
     createdAt: number;
   };
@@ -163,7 +164,7 @@ Runtime 必须把 user-visible reasoning 和 opaque continuation 分开保存。
 
 ## Pause and assessment state
 
-`run.awaiting_input` sets `AgentUXRunState.status = "awaiting_input"` and stores the latest `assessment` plus resumability metadata. The status is non-terminal; `run.finished` and `run.error` remain the only terminal run statuses.
+`run.awaiting_input` sets `AgentUXRunState.status = "awaiting_input"` and stores the latest `assessment` plus resumability metadata. Budget cap pauses use `reason: "budget_cap_reached"` and keep `{ budget, observed, dimension }` on `awaitingInput.metadata` for UI and caller decisions. The status is non-terminal; `run.finished` and `run.error` remain the only terminal run statuses.
 
 Reducer rules:
 

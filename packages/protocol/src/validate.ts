@@ -6,6 +6,7 @@ import {
   ASSESSMENT_OUTCOMES,
   ARTIFACT_DELTA_FORMATS,
   ARTIFACT_KINDS,
+  BUDGET_CAP_DIMENSIONS,
   CAPABILITY_DETACHED_REASONS,
   CAPABILITY_ITEM_KINDS,
   CAPABILITY_KINDS,
@@ -138,6 +139,7 @@ function validatePayload(
       optionalString(payload, "message", "$.payload", issue);
       optionalAssessment(payload, "$.payload", issue);
       optionalResume(payload, issue);
+      budgetCapMetadata(payload, issue);
       break;
     case "step.started":
       requiredNonEmptyString(payload, "stepId", "$.payload", issue);
@@ -434,6 +436,24 @@ function validateCapabilityItem(value: unknown, path: string, issue: IssueSink):
 
 function optionalPayloadMetadata(payload: Record<string, unknown>, issue: IssueSink): void {
   optionalPayloadMetadataAtPath(payload, "$.payload", issue);
+}
+
+function budgetCapMetadata(payload: Record<string, unknown>, issue: IssueSink): void {
+  if (payload.reason !== "budget_cap_reached") {
+    return;
+  }
+
+  if (!isRecord(payload.metadata)) {
+    issue(
+      "$.payload.metadata",
+      "metadata must be an object with budget, observed, and dimension when reason is budget_cap_reached.",
+    );
+    return;
+  }
+
+  requiredNumber(payload.metadata, "budget", "$.payload.metadata", issue);
+  requiredNumber(payload.metadata, "observed", "$.payload.metadata", issue);
+  requiredEnum(payload.metadata, "dimension", BUDGET_CAP_DIMENSIONS, "$.payload.metadata", issue);
 }
 
 function optionalPayloadMetadataAtPath(

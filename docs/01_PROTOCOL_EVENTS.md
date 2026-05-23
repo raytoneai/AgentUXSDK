@@ -229,7 +229,7 @@ export type RunErrorEvent = AgentUXEventBase<"run.error", {
 }>;
 
 export type RunAwaitingInputEvent = AgentUXEventBase<"run.awaiting_input", {
-  reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+  reason: "verification_failed" | "max_iterations" | "stuck" | "external" | "budget_cap_reached";
   message?: string;
   assessment?: AgentUXAssessment;
   resume?: { allowed: boolean; prompt?: string };
@@ -239,7 +239,7 @@ export type RunAwaitingInputEvent = AgentUXEventBase<"run.awaiting_input", {
 
 `cacheCreationInputTokens` and `cacheReadInputTokens` preserve provider cache split data when available. `cachedInputTokens` remains supported as an aggregate convenience field, normally `cacheCreationInputTokens + cacheReadInputTokens` for providers that report both buckets; it is not deprecated.
 
-`run.awaiting_input` is resumable and non-terminal. Use it for verification failure, max iterations, severe stuck patterns, external waits, and max-token cycles. Do not model those conditions as `run.error`; reserve `run.error` for transport, auth, policy, provider, parser, and other failure states that actually terminate the run.
+`run.awaiting_input` is resumable and non-terminal. Use it for verification failure, max iterations, severe stuck patterns, external waits, and budget caps. When `reason` is `budget_cap_reached`, `metadata` must include `{ budget, observed, dimension }`, where `dimension` is `"tokens" | "cost" | "reasoning" | "webSearch"`. Do not model those conditions as `run.error`; reserve `run.error` for transport, auth, policy, provider, parser, and other failure states that actually terminate the run.
 
 ## Step events
 
