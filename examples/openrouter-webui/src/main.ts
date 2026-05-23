@@ -149,8 +149,6 @@ const introducedItemIds = new Set<string>();
 // Preserves user-toggled open/closed state across renderChat rebuilds
 const detailsOpenOverride = new Map<string, boolean>();
 const eventTimestamps = new Map<number, number>();
-let runStartedAt: number | undefined;
-let runDurationMs: number | undefined;
 let runProviderModel: string | undefined;
 let activeProvider: ProviderId = selectedProvider();
 const remoteProviderDrafts = new Map<ProviderId, RemoteProviderDraft>();
@@ -255,8 +253,6 @@ async function startRun(options: { resume: boolean }): Promise<void> {
     smoothedMessages.clear();
     introducedItemIds.clear();
     detailsOpenOverride.clear();
-    runStartedAt = undefined;
-    runDurationMs = undefined;
     runProviderModel = undefined;
     currentRunCaptured = false;
     resetSidecarLogs();
@@ -296,11 +292,7 @@ async function startRun(options: { resume: boolean }): Promise<void> {
       events = [...events, event].slice(-500);
       eventTimestamps.set(event.seq, Date.now());
       runProviderModel = providerModelFromEvent(event) ?? runProviderModel;
-      if (event.type === "run.started") {
-        runStartedAt = Date.now();
-      }
       if (event.type === "run.finished") {
-        runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
         captureRunToHistory();
         submittedPrompt = undefined;
         currentRunCaptured = true;
@@ -309,7 +301,6 @@ async function startRun(options: { resume: boolean }): Promise<void> {
         }
         void refreshInspectionBundle();
       } else if (event.type === "run.error") {
-        runDurationMs = runStartedAt !== undefined ? Date.now() - runStartedAt : undefined;
         submittedPrompt = undefined;
         currentRunCaptured = true;
         if (event.runId) {
@@ -866,13 +857,6 @@ function renderErrorMessage(item: Extract<AgentUXTimelineItem, { kind: "error" }
   return chatBubble("error", item.message, "Error");
 }
 
-function statusBubble(kind: "reasoning" | "tool" | "artifact" | "error", text: string): HTMLElement {
-  const node = document.createElement("div");
-  node.className = `event-bubble ${kind}`;
-  node.textContent = text;
-  return node;
-}
-
 function renderReasoningCard(item: Extract<AgentUXTimelineItem, { kind: "reasoning" }>): HTMLElement {
   const card = stableDetails(item.id, item.open || item.status !== "done");
   card.className = "agent-think-card";
@@ -1089,10 +1073,6 @@ function itemTitle(text: string): HTMLElement {
   node.className = "item-title";
   node.textContent = text;
   return node;
-}
-
-function reasoningTone(status: string): string {
-  return status === "done" ? "success" : status === "error" ? "danger" : "active";
 }
 
 function toolTone(status: string): string {
@@ -1521,8 +1501,6 @@ function clearConversation(): void {
   eventTimestamps.clear();
   currentRunId = undefined;
   lastSeq = undefined;
-  runStartedAt = undefined;
-  runDurationMs = undefined;
   currentRunCaptured = false;
   submittedPrompt = undefined;
   submittedProvider = undefined;
@@ -1581,29 +1559,6 @@ function turnSeparator(): HTMLElement {
   return sep;
 }
 
-function runStatusBar(runId: string, durationMs: number | undefined, tokenCount: number | undefined): HTMLElement {
-  const bar = document.createElement("div");
-  bar.className = "run-status-bar";
-  const idSpan = document.createElement("span");
-  idSpan.className = "run-status-id";
-  idSpan.textContent = runId.slice(-16);
-  bar.append(idSpan);
-  const completedSpan = document.createElement("span");
-  completedSpan.textContent = "Completed";
-  bar.append(completedSpan);
-  if (durationMs !== undefined) {
-    const durSpan = document.createElement("span");
-    durSpan.textContent = `${(durationMs / 1000).toFixed(1)}s`;
-    bar.append(durSpan);
-  }
-  if (tokenCount !== undefined) {
-    const tokSpan = document.createElement("span");
-    tokSpan.textContent = `${tokenCount} tokens`;
-    bar.append(tokSpan);
-  }
-  return bar;
-}
-
 function toolStageBar(item: Extract<AgentUXTimelineItem, { kind: "tool" }>): HTMLElement {
   const stages: { status: string; label: string }[] = [
     { status: "started", label: "Started" },
@@ -1647,19 +1602,6 @@ function toolStageBar(item: Extract<AgentUXTimelineItem, { kind: "tool" }>): HTM
   }
 
   return bar;
-}
-
-function renderMarkdownBubble(text: string): HTMLElement {
-  const article = document.createElement("article");
-  article.className = "chat-bubble assistant";
-  const meta = document.createElement("div");
-  meta.className = "bubble-meta";
-  meta.textContent = "Assistant";
-  const body = document.createElement("div");
-  body.className = "bubble-body md-body";
-  renderMarkdownInto(body, text);
-  article.append(meta, body);
-  return article;
 }
 
 function renderMarkdownInto(container: HTMLElement, text: string): void {

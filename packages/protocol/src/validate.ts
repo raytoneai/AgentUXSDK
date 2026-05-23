@@ -618,17 +618,6 @@ function optionalEnum(
   }
 }
 
-function optionalRecord(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-  issue: IssueSink,
-): void {
-  if (hasOwn(record, key) && !isRecord(record[key])) {
-    issue(`${path}.${key}`, `${key} must be an object when present.`);
-  }
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
