@@ -219,6 +219,9 @@ export type RunFinishedEvent = AgentUXEventBase<"run.finished", {
   metadata?: AgentUXPayloadMetadata;
 }>;
 
+// cost/currency are provider-reported passthrough fields. Agent UX SDK does
+// not compute pricing when a provider omits them.
+
 export type RunErrorEvent = AgentUXEventBase<"run.error", {
   code: string;
   category: "model" | "tool" | "network" | "auth" | "quota" | "policy" | "parser" | "unknown";
@@ -228,18 +231,35 @@ export type RunErrorEvent = AgentUXEventBase<"run.error", {
   raw?: unknown;
 }>;
 
-export type RunAwaitingInputEvent = AgentUXEventBase<"run.awaiting_input", {
-  reason: "verification_failed" | "max_iterations" | "stuck" | "external" | "budget_cap_reached";
+type RunAwaitingInputBase = {
   message?: string;
   assessment?: AgentUXAssessment;
   resume?: { allowed: boolean; prompt?: string };
-  metadata?: AgentUXPayloadMetadata;
-}>;
+};
+
+type AgentUXBudgetCapMetadata = AgentUXPayloadMetadata & {
+  budget: number;
+  observed: number;
+  dimension: "tokens" | "cost" | "reasoning" | "webSearch";
+};
+
+export type RunAwaitingInputEvent = AgentUXEventBase<"run.awaiting_input",
+  | (RunAwaitingInputBase & {
+      reason: "verification_failed" | "max_iterations" | "stuck" | "external";
+      metadata?: AgentUXPayloadMetadata;
+    })
+  | (RunAwaitingInputBase & {
+      reason: "budget_cap_reached";
+      metadata: AgentUXBudgetCapMetadata;
+    })
+>;
 ```
+
+`cost` and `currency` are forwarded from the provider stream when present. Agent UX SDK does not compute pricing; if the provider does not report cost, these fields stay `undefined`. Host applications that need cost projection should compute it outside the SDK from token counts, model ids, provider contracts, and their own billing policy.
 
 `cacheCreationInputTokens` and `cacheReadInputTokens` preserve provider cache split data when available. `cachedInputTokens` remains supported as an aggregate convenience field, normally `cacheCreationInputTokens + cacheReadInputTokens` for providers that report both buckets; it is not deprecated.
 
-`run.awaiting_input` is resumable and non-terminal. Use it for verification failure, max iterations, severe stuck patterns, external waits, and budget caps. When `reason` is `budget_cap_reached`, `metadata` must include `{ budget, observed, dimension }`, where `dimension` is `"tokens" | "cost" | "reasoning" | "webSearch"`. Do not model those conditions as `run.error`; reserve `run.error` for transport, auth, policy, provider, parser, and other failure states that actually terminate the run.
+`run.awaiting_input` is resumable and non-terminal. Use it for verification failure, max iterations, severe stuck patterns, external waits, and budget caps. When `reason` is `budget_cap_reached`, `metadata` must include `{ budget, observed, dimension }`, where `dimension` is `"tokens" | "cost" | "reasoning" | "webSearch"`. `observed` may be below `budget` when the host intentionally pauses on a soft pre-limit warning. Host applications may add extra metadata keys, for example a cost `currency`, but the SDK treats those values as host-owned data. Do not model these conditions as `run.error`; reserve `run.error` for transport, auth, policy, provider, parser, and other failure states that actually terminate the run.
 
 ## Step events
 

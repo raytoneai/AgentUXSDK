@@ -300,7 +300,7 @@ const toolArgsTextById = new Map<string, string>();
 3. 工具调用 id 稳定。
 4. provider error 被规范化。
 5. reasoning 不把 provider raw thinking 映射成普通 summary；debug raw 只有 explicit capture opt-in 才进入 canonical stream。
-6. usage 映射到 run.finished；如果 provider 区分 cache creation 和 cache read，adapter 必须同时填 `cacheCreationInputTokens`、`cacheReadInputTokens` 和 aggregate convenience 字段 `cachedInputTokens`。
+6. usage 映射到 run.finished；如果 provider 区分 cache creation 和 cache read，adapter 必须同时填 `cacheCreationInputTokens`、`cacheReadInputTokens` 和 aggregate convenience 字段 `cachedInputTokens`。如果 provider 返回 `cost` / `currency`，adapter 可以原样透传；adapter 不应根据静态价表自行计算价格。
 7. seq 单调递增。
 8. unknown provider chunk 不让 adapter 崩溃，进入 debug 或 ignored path。
 

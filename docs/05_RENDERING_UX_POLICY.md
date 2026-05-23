@@ -113,7 +113,7 @@ export type AgentUXViewModel = {
 };
 ```
 
-`cacheHitRatio` is derived in render-core from `cacheReadInputTokens / inputTokens` when cache-read split data is available, falling back to `cachedInputTokens / inputTokens` for providers that only report aggregate cache-hit tokens. Cross-run usage rollups should use `selectAggregateUsage(state)` as a pure selector; do not store aggregate usage on runtime state.
+`cacheHitRatio` is derived in render-core from `cacheReadInputTokens / inputTokens` when cache-read split data is available, falling back to `cachedInputTokens / inputTokens` for providers that only report aggregate cache-hit tokens. Cross-run usage rollups should use `selectAggregateUsage(state)` as a pure selector; do not store aggregate usage on runtime state. `selectAggregateUsage` may aggregate provider-reported `cost` only when currencies are compatible, but render-core does not compute pricing or fill missing cost fields.
 
 Timeline item：
 
