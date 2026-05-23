@@ -10,6 +10,7 @@ export function isOpenRouterApiPath(url: string | undefined): boolean {
   return pathname === "/api/runs" ||
     pathname === "/api/models" ||
     pathname === "/api/provider-status" ||
+    pathname === "/api/provider-test" ||
     pathname === "/api/client-events" ||
     pathname === "/agent-ux/client-events" ||
     /^\/api\/runs\/[^/]+\/debug$/.test(pathname) ||

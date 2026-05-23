@@ -725,9 +725,9 @@ summary {
 
 .source-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
   gap: 3px;
-  min-width: 210px;
+  min-width: min(100%, 440px);
   border: 1px solid var(--ink-100);
   border-radius: 8px;
   padding: 3px;
@@ -782,6 +782,52 @@ summary {
   color: var(--tx-pri);
   font-size: 12px;
   font-weight: 650;
+}
+
+.custom-provider-field input {
+  max-width: 360px;
+}
+
+#custom-endpoint-field {
+  flex: 1 1 260px;
+}
+
+#custom-api-key-field,
+#custom-model-field {
+  flex: 1 1 180px;
+}
+
+.provider-test-button {
+  height: 32px;
+  align-self: flex-end;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.provider-test-status {
+  align-self: flex-end;
+  min-height: 32px;
+  max-width: 220px;
+  border: 1px solid var(--ink-100);
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: var(--canvas);
+  color: var(--tx-mut);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.provider-test-status[data-state="ok"] {
+  border-color: rgba(15, 118, 110, 0.28);
+  background: rgba(15, 118, 110, 0.08);
+  color: var(--ok);
+}
+
+.provider-test-status[data-state="error"] {
+  border-color: #ffcdc7;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .scenario-field select:focus,

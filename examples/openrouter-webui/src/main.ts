@@ -47,6 +47,14 @@ type ProviderStatusResponse = {
   source: "server-env";
 };
 
+type ProviderTestResponse = {
+  provider: string;
+  ok: boolean;
+  source: "temporary";
+  status?: number;
+  message: string;
+};
+
 type ModelsResponse = {
   provider: string;
   source: "remote" | "fallback" | "catalog";
@@ -57,9 +65,18 @@ type ModelsResponse = {
 const form = byId<HTMLFormElement>("run-form");
 const promptInput = byId<HTMLTextAreaElement>("prompt-input");
 const providerSelect = byId<HTMLSelectElement>("provider-select");
+const modelField = byId<HTMLElement>("model-field");
 const modelSelect = byId<HTMLSelectElement>("model-select");
 const lmStudioBaseUrlInput = byId<HTMLInputElement>("lmstudio-base-url");
 const lmStudioUrlField = byId<HTMLElement>("lmstudio-url-field");
+const customEndpointInput = byId<HTMLInputElement>("custom-endpoint-input");
+const customApiKeyInput = byId<HTMLInputElement>("custom-api-key-input");
+const customModelInput = byId<HTMLInputElement>("custom-model-input");
+const customEndpointField = byId<HTMLElement>("custom-endpoint-field");
+const customApiKeyField = byId<HTMLElement>("custom-api-key-field");
+const customModelField = byId<HTMLElement>("custom-model-field");
+const customProviderTestButton = byId<HTMLButtonElement>("custom-provider-test-button");
+const customProviderTestStatus = byId<HTMLElement>("custom-provider-test-status");
 const reasoningModeInput = byId<HTMLSelectElement>("reasoning-mode-input");
 const reasoningBudgetInput = byId<HTMLInputElement>("reasoning-budget-input");
 const reasoningBudgetField = byId<HTMLElement>("reasoning-budget-field");
@@ -157,6 +174,18 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-source-
   });
 }
 lmStudioBaseUrlInput.addEventListener("change", render);
+customEndpointInput.addEventListener("input", () => {
+  resetCustomProviderTestStatus();
+  render();
+});
+customApiKeyInput.addEventListener("input", resetCustomProviderTestStatus);
+customModelInput.addEventListener("input", () => {
+  resetCustomProviderTestStatus();
+  render();
+});
+customProviderTestButton.addEventListener("click", () => {
+  void testCustomProvider();
+});
 reasoningModeInput.addEventListener("change", updateReasoningBudgetState);
 workbenchViewInput.addEventListener("change", render);
 workbenchViewRealInput.addEventListener("change", render);
@@ -240,8 +269,8 @@ async function startRun(options: { resume: boolean }): Promise<void> {
       promptInput.value = "";
       autosizeComposer();
     }
-    submittedModel = modelSelect.value;
-    submittedModelLabel = modelSelect.selectedOptions[0]?.textContent ?? submittedModel;
+    submittedModel = selectedModelValue();
+    submittedModelLabel = selectedModelLabel();
     newChatButton.hidden = false;
   }
 
@@ -322,8 +351,10 @@ async function startRun(options: { resume: boolean }): Promise<void> {
           : {
             prompt: submittedPrompt,
             provider: selectedProvider(),
-            model: modelSelect.value,
+            model: selectedModelValue(),
             lmStudioBaseUrl: lmStudioBaseUrlInput.value,
+            customEndpoint: selectedProvider() === "custom" ? customEndpointInput.value : undefined,
+            customApiKey: selectedProvider() === "custom" ? customApiKeyInput.value : undefined,
             demoTool: demoToolInput.checked,
             demoArtifact: demoArtifactInput.checked,
             demoCapability: demoCapabilityInput.checked,
@@ -415,17 +446,15 @@ function render(): void {
     : {
       provider: submittedProvider ?? selectedProvider(),
       selectedProvider: selectedProvider(),
-      model: submittedModel ?? modelSelect.value,
-      selectedModel: modelSelect.value,
-      modelLabel: submittedModelLabel ?? modelSelect.selectedOptions[0]?.textContent,
+      model: submittedModel ?? selectedModelValue(),
+      selectedModel: selectedModelValue(),
+      modelLabel: submittedModelLabel ?? selectedModelLabel(),
       prompt: submittedPrompt,
       connection,
       transportError,
       currentRunId,
       lastSeq,
-      endpoint: selectedProvider() === "lmstudio"
-        ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
-        : "https://openrouter.ai/api/v1/chat/completions",
+      endpoint: selectedProviderEndpoint(),
     });
 }
 
@@ -436,7 +465,7 @@ function syncWorkbenchViewport(): void {
 }
 
 function renderDebugContext(viewModel: AgentUXViewModel): void {
-  const requestedModel = submittedModel ?? modelSelect.value;
+  const requestedModel = submittedModel ?? selectedModelValue();
   const providerModel = providerReportedModel();
   const resolvedAlias = providerModel !== undefined && (
     isResolvedModelAlias(requestedModel, providerModel) ||
@@ -916,10 +945,8 @@ function renderFlowInspector(viewModel: AgentUXViewModel): HTMLElement {
     ? { provider: "fake", preset: presetInput.value, endpoint: "/api/runs (fake)" }
     : {
       provider: currentProvider,
-      model: submittedModel ?? modelSelect.value,
-      endpoint: currentProvider === "lmstudio"
-        ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
-        : providerEndpointHint(currentProvider),
+      model: submittedModel ?? selectedModelValue(),
+      endpoint: selectedProviderEndpoint(currentProvider),
     };
 
   grid.append(
@@ -1388,6 +1415,11 @@ function renderEndpointReference(): void {
       ["POST", "/api/v1/chat", "LM Studio API chat"],
       ["POST", "/api/v1/models/load", "LM Studio API model load"],
     ]
+    : provider === "custom"
+      ? [
+      ["POST", selectedProviderEndpoint("custom"), "Temporary OpenAI-compatible streaming chat"],
+      ["POST", "/api/provider-test", "Local connection test"],
+      ]
     : provider === "openrouter"
       ? [
       ["GET", "/api/v1/models", "OpenRouter model catalog"],
@@ -1741,6 +1773,9 @@ async function loadModelOptions(): Promise<void> {
   if (selectedProvider() === "fake") {
     return;
   }
+  if (selectedProvider() === "custom") {
+    return;
+  }
   if (selectedProvider() === "lmstudio") {
     renderModelOptions([{
       id: "local-model",
@@ -1815,10 +1850,63 @@ async function fetchJSON<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function testCustomProvider(): Promise<void> {
+  const endpoint = customEndpointInput.value.trim();
+  const apiKey = customApiKeyInput.value.trim();
+  const model = customModelInput.value.trim();
+  if (!endpoint || !apiKey || !model) {
+    renderCustomProviderTestStatus("error", "Endpoint, key, and model required");
+    return;
+  }
+
+  customProviderTestButton.disabled = true;
+  renderCustomProviderTestStatus("pending", "Testing...");
+  try {
+    const response = await fetch("/api/provider-test", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        provider: "custom",
+        customEndpoint: endpoint,
+        customApiKey: apiKey,
+        model,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const result = await response.json() as ProviderTestResponse;
+    renderCustomProviderTestStatus(
+      result.ok ? "ok" : "error",
+      result.ok ? "Connection OK" : result.message,
+    );
+  } catch (error) {
+    renderCustomProviderTestStatus("error", error instanceof Error ? error.message : "Test failed");
+  } finally {
+    customProviderTestButton.disabled = false;
+  }
+}
+
+function resetCustomProviderTestStatus(): void {
+  renderCustomProviderTestStatus("idle", "Not tested");
+}
+
+function renderCustomProviderTestStatus(
+  state: "idle" | "pending" | "ok" | "error",
+  message: string,
+): void {
+  customProviderTestStatus.dataset.state = state === "idle" || state === "pending" ? "" : state;
+  customProviderTestStatus.textContent = message;
+}
+
 function applySourceMode(): void {
   const source = selectedProvider();
   const isFake = source === "fake";
   const isLMStudio = source === "lmstudio";
+  const isCustom = source === "custom";
   const isOpenRouter = source === "openrouter";
   const isReal = !isFake;
 
@@ -1838,6 +1926,12 @@ function applySourceMode(): void {
   // LM Studio URL
   lmStudioBaseUrlInput.disabled = !isLMStudio;
   lmStudioUrlField.hidden = !isLMStudio;
+  modelField.hidden = isCustom;
+  customEndpointField.hidden = !isCustom;
+  customApiKeyField.hidden = !isCustom;
+  customModelField.hidden = !isCustom;
+  customProviderTestButton.hidden = !isCustom;
+  customProviderTestStatus.hidden = !isCustom;
 
   demoToolInput.disabled = false;
 
@@ -1866,7 +1960,29 @@ function selectDebugTab(name: string): void {
 function selectedProvider(): ProviderId {
   if (providerSelect.value === "lmstudio") return "lmstudio";
   if (providerSelect.value === "fake") return "fake";
+  if (providerSelect.value === "custom") return "custom";
   return providerSelect.value || "openrouter";
+}
+
+function selectedModelValue(): string {
+  return selectedProvider() === "custom" ? customModelInput.value.trim() : modelSelect.value;
+}
+
+function selectedModelLabel(): string {
+  if (selectedProvider() === "custom") {
+    return customModelInput.value.trim() || "custom model";
+  }
+  return modelSelect.selectedOptions[0]?.textContent ?? modelSelect.value;
+}
+
+function selectedProviderEndpoint(provider: ProviderId = selectedProvider()): string {
+  if (provider === "custom") {
+    return customEndpointInput.value.trim() || "custom endpoint";
+  }
+  if (provider === "lmstudio") {
+    return `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`;
+  }
+  return providerEndpointHint(provider);
 }
 
 function workbenchView(): "chat" | "flow" {
@@ -2292,6 +2408,7 @@ function providerDisplayName(provider: ProviderId): string {
     case "kimi": return "Kimi";
     case "deepseek": return "DeepSeek";
     case "lmstudio": return "LM Studio";
+    case "custom": return "Custom";
     default: return provider;
   }
 }
@@ -2301,6 +2418,7 @@ function providerEndpointHint(provider: ProviderId): string {
     case "kimi": return "https://api.moonshot.cn/v1/chat/completions";
     case "deepseek": return "https://api.deepseek.com/chat/completions";
     case "openrouter": return "https://openrouter.ai/api/v1/chat/completions";
+    case "custom": return selectedProviderEndpoint("custom");
     default: return "provider-config chatCompletionsUrl";
   }
 }

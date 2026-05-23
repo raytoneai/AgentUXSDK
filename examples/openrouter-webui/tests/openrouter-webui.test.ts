@@ -165,6 +165,7 @@ describe("openrouter-webui example", () => {
     expect(isOpenRouterApiPath("/api/runs?afterSeq=3")).toBe(true);
     expect(isOpenRouterApiPath("/api/models")).toBe(true);
     expect(isOpenRouterApiPath("/api/provider-status")).toBe(true);
+    expect(isOpenRouterApiPath("/api/provider-test")).toBe(true);
     expect(isOpenRouterApiPath("/api/client-events")).toBe(true);
     expect(isOpenRouterApiPath("/agent-ux/client-events")).toBe(true);
     expect(isOpenRouterApiPath("/api/runs/run_test/inspection")).toBe(true);
@@ -232,7 +233,14 @@ describe("openrouter-webui example", () => {
     expect(mainSource).toContain("Cache hit ratio");
     expect(mainSource).toContain("usage.cacheHitRatio");
     expect(indexHtml).toContain('<option value="kimi">Kimi</option>');
+    expect(indexHtml).toContain('data-source-tab="custom"');
+    expect(indexHtml).toContain('id="custom-endpoint-input"');
+    expect(indexHtml).toContain('id="custom-api-key-input"');
+    expect(indexHtml).toContain('id="custom-model-input"');
+    expect(indexHtml).toContain('id="custom-provider-test-button"');
     expect(mainSource).toContain("/api/models?provider=");
+    expect(mainSource).toContain("customEndpoint");
+    expect(mainSource).toContain("customApiKey");
     expect(existsSync(resolve(exampleRoot, "uiux-test.html"))).toBe(false);
   });
 
@@ -359,6 +367,75 @@ describe("openrouter-webui example", () => {
         contextLengthSource: "estimated",
         maxOutputTokensSource: "estimated",
       });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("tests a temporary custom OpenAI-compatible provider without returning the API key", async () => {
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{
+      url: string;
+      authorization?: string;
+      body: Record<string, unknown>;
+    }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+      if (url === "https://custom.example/v1/chat/completions") {
+        requests.push({
+          url,
+          authorization: headerValue(init?.headers, "Authorization"),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        });
+        return new Response(JSON.stringify({ id: "chatcmpl_test" }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    }) as typeof fetch;
+
+    try {
+      const response = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest({
+          provider: "custom",
+          customEndpoint: "https://custom.example/v1/chat/completions",
+          customApiKey: "sk-custom-test",
+          model: "custom-chat-model",
+        }, "/api/provider-test", "POST") as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+
+      const body = jsonFromResponse<{
+        provider: string;
+        ok: boolean;
+        source: string;
+        status?: number;
+        message: string;
+      }>(response);
+
+      expect(response.statusCode).toBe(200);
+      expect(body).toEqual({
+        provider: "custom",
+        ok: true,
+        source: "temporary",
+        status: 200,
+        message: "Connection successful.",
+      });
+      expect(JSON.stringify(body)).not.toContain("sk-custom-test");
+      expect(requests).toEqual([
+        expect.objectContaining({
+          url: "https://custom.example/v1/chat/completions",
+          authorization: "Bearer sk-custom-test",
+          body: expect.objectContaining({
+            model: "custom-chat-model",
+            stream: false,
+            max_tokens: 1,
+          }),
+        }),
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -694,6 +771,80 @@ describe("openrouter-webui example", () => {
         delete process.env.MOONSHOT_API_KEY;
       } else {
         process.env.MOONSHOT_API_KEY = originalMoonshotKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("runs a temporary custom OpenAI-compatible provider from request body settings", async () => {
+    const originalOpenRouterKey = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{
+      url: string;
+      authorization?: string;
+      body: Record<string, unknown>;
+    }> = [];
+    delete process.env.OPENROUTER_API_KEY;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+      if (url === "https://custom.example/v1/chat/completions") {
+        requests.push({
+          url,
+          authorization: headerValue(init?.headers, "Authorization"),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        });
+        return new Response(readFileSync(fixturePath, "utf8"), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    }) as typeof fetch;
+
+    try {
+      const response = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest({
+          provider: "custom",
+          prompt: "trace the custom provider stream",
+          model: "custom-chat-model",
+          customEndpoint: "https://custom.example/v1/chat/completions",
+          customApiKey: "sk-custom-secret",
+        }) as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => response.writableEnded);
+
+      const stream = response.chunks.join("");
+      const events = eventsFromSSE(stream);
+
+      expect(requests).toEqual([
+        expect.objectContaining({
+          url: "https://custom.example/v1/chat/completions",
+          authorization: "Bearer sk-custom-secret",
+          body: expect.objectContaining({
+            model: "custom-chat-model",
+            stream: true,
+            stream_options: { include_usage: true },
+          }),
+        }),
+      ]);
+      expect(events.some((event) => event.type === "run.finished")).toBe(true);
+      expect(events.find((event) => event.type === "run.started")?.payload).toMatchObject({
+        metadata: {
+          provider: {
+            name: "custom",
+            model: "custom-chat-model",
+          },
+        },
+      });
+      expect(stream).not.toContain("sk-custom-secret");
+    } finally {
+      if (originalOpenRouterKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = originalOpenRouterKey;
       }
       globalThis.fetch = originalFetch;
     }

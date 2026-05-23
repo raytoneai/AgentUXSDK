@@ -89,6 +89,8 @@ export type RunRequestBody = {
   fakePreset?: unknown;
   reasoningScenario?: unknown;
   speedMultiplier?: unknown;
+  customEndpoint?: unknown;
+  customApiKey?: unknown;
 };
 
 export type OpenRouterExampleEnv = {
@@ -105,7 +107,7 @@ type ConfiguredProviderEnv = OpenRouterExampleEnv & {
   envVarName: string;
 };
 
-type RunProvider = "fake" | "lmstudio" | AgentUXProviderId;
+type RunProvider = "fake" | "lmstudio" | "custom" | AgentUXProviderId;
 
 type RunSubscriber = {
   writer: AgentUXSSEWriter;
@@ -261,6 +263,17 @@ export async function handleApiRequest(
     return true;
   }
 
+  if (url.pathname === "/api/provider-test") {
+    if (req.method !== "POST") {
+      res.writeHead(405, { Allow: "POST" });
+      res.end("Method Not Allowed");
+      return true;
+    }
+
+    await handleProviderTestRequest(req, res);
+    return true;
+  }
+
   const debugTraceMatch = /^\/api\/runs\/([^/]+)\/debug$/.exec(url.pathname);
   if (debugTraceMatch) {
     if (req.method !== "GET") {
@@ -325,6 +338,8 @@ export async function handleApiRequest(
   const provider = providerValue(body.provider);
   const requestedModel = stringValue(body.model);
   const lmStudioBaseUrl = stringValue(body.lmStudioBaseUrl) ?? DEFAULT_LM_STUDIO_BASE_URL;
+  const customEndpoint = normalizeOpenAICompatibleChatEndpoint(body.customEndpoint);
+  const customApiKey = stringValue(body.customApiKey) ?? "";
   const demoTool = booleanValue(body.demoTool);
   const demoArtifact = booleanValue(body.demoArtifact);
   const demoCapability = booleanValue(body.demoCapability);
@@ -352,12 +367,35 @@ export async function handleApiRequest(
     return true;
   }
 
+  if (provider === "custom") {
+    const validationError = temporaryProviderValidationError({
+      endpoint: customEndpoint,
+      apiKey: customApiKey,
+      model: requestedModel,
+    });
+    if (validationError) {
+      await sendOneShotEventStream(res, createRunId(), afterSeq, [
+        invalidRunRequestChunk(validationError),
+      ]);
+      return true;
+    }
+  }
+
   const providerConfig = provider === "fake" || provider === "lmstudio"
     ? undefined
-    : configuredProviderValue(provider);
+    : provider === "custom"
+      ? temporaryOpenAICompatibleProvider(customEndpoint ?? "", requestedModel ?? "custom-model")
+      : configuredProviderValue(provider);
   const env = providerConfig === undefined
     ? loadOpenRouterEnv()
-    : loadConfiguredProviderEnv(providerConfig.id);
+    : provider === "custom"
+      ? {
+        provider: providerConfig,
+        apiKey: customApiKey,
+        model: requestedModel ?? providerConfig.models[0]?.id ?? "custom-model",
+        envVarName: "customApiKey",
+      }
+      : loadConfiguredProviderEnv(providerConfig.id);
   const runId = createRunId();
   const session = createSession(runId);
   attachSubscriber(req, res, session, afterSeq);
@@ -447,6 +485,70 @@ async function handleModelsRequest(
       source: "fallback",
       warning: error instanceof Error ? error.message : "Failed to fetch OpenRouter models.",
       models: FALLBACK_OPENROUTER_MODELS,
+    });
+  }
+}
+
+async function handleProviderTestRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const body = await readRunRequestBody(req);
+  const provider = providerValue(body.provider);
+  if (provider !== "custom") {
+    sendJSON(res, 400, {
+      provider,
+      ok: false,
+      source: "temporary",
+      message: "Only temporary custom provider tests are supported by this endpoint.",
+    });
+    return;
+  }
+
+  const endpoint = normalizeOpenAICompatibleChatEndpoint(body.customEndpoint);
+  const apiKey = stringValue(body.customApiKey) ?? "";
+  const model = stringValue(body.model);
+  const validationError = temporaryProviderValidationError({ endpoint, apiKey, model });
+  if (validationError) {
+    sendJSON(res, 200, {
+      provider: "custom",
+      ok: false,
+      source: "temporary",
+      message: validationError,
+    });
+    return;
+  }
+
+  try {
+    const response = await fetch(endpoint ?? "", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: "Reply with OK." }],
+        max_tokens: 1,
+        stream: false,
+      }),
+    });
+
+    sendJSON(res, 200, {
+      provider: "custom",
+      ok: response.ok,
+      source: "temporary",
+      status: response.status,
+      message: response.ok
+        ? "Connection successful."
+        : `Custom provider test failed with HTTP ${response.status}.`,
+    });
+  } catch (error) {
+    sendJSON(res, 200, {
+      provider: "custom",
+      ok: false,
+      source: "temporary",
+      message: error instanceof Error ? error.message : "Custom provider test failed.",
     });
   }
 }
@@ -551,6 +653,83 @@ function getProviderApiKeyValidationError(
   }
   const firstError = validateAgentUXProviderApiKey(provider, apiKey)[0];
   return firstError?.message;
+}
+
+function temporaryOpenAICompatibleProvider(
+  endpoint: string,
+  modelId: string,
+): AgentUXProviderConfig {
+  return {
+    id: "custom",
+    name: "Custom OpenAI-compatible",
+    displayName: "Custom",
+    description: "Temporary OpenAI-compatible provider.",
+    chatCompletionsUrl: endpoint,
+    adapter: {
+      packageName: "@agent-ux/adapters-openai",
+      name: "openai",
+    },
+    models: [{
+      id: modelId,
+      name: modelId,
+      providerName: "Custom",
+      contextLength: 128_000,
+      maxOutputTokens: 8_192,
+      defaultTemperature: 0.7,
+      capabilities: ["tools"],
+    }],
+    createTestRequest: (apiKey) => ({
+      method: "POST",
+      url: endpoint,
+      headers: {
+        Authorization: `Bearer ${apiKey.trim()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: modelId,
+        messages: [{ role: "user", content: "hi" }],
+        max_tokens: 1,
+      }),
+    }),
+  };
+}
+
+function temporaryProviderValidationError(options: {
+  endpoint?: string;
+  apiKey: string;
+  model?: string;
+}): string | undefined {
+  if (!options.endpoint) {
+    return "Custom provider endpoint is required.";
+  }
+  if (options.apiKey.trim().length === 0) {
+    return "Custom provider API key is required.";
+  }
+  if (!options.model) {
+    return "Custom provider model is required.";
+  }
+  return undefined;
+}
+
+function normalizeOpenAICompatibleChatEndpoint(value: unknown): string | undefined {
+  const raw = stringValue(value);
+  if (!raw) {
+    return undefined;
+  }
+
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return undefined;
+    }
+    const path = url.pathname.replace(/\/+$/u, "");
+    if (path === "/v1") {
+      url.pathname = "/v1/chat/completions";
+    }
+    return url.href;
+  } catch {
+    return undefined;
+  }
 }
 
 function configuredProviderValue(value: unknown): AgentUXProviderConfig {
@@ -1690,6 +1869,7 @@ function stringValue(value: unknown): string | undefined {
 function providerValue(value: unknown): RunProvider {
   if (value === "lmstudio") return "lmstudio";
   if (value === "fake") return "fake";
+  if (value === "custom") return "custom";
   if (typeof value === "string" && getAgentUXProviderConfig(defaultAgentUXProviderConfigs, value)) {
     return value;
   }

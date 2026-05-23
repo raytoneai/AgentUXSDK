@@ -30,6 +30,7 @@
                 <button type="button" data-source-tab="kimi" aria-pressed="false">Kimi</button>
                 <button type="button" data-source-tab="deepseek" aria-pressed="false">DeepSeek</button>
                 <button type="button" data-source-tab="lmstudio" aria-pressed="false">LM Studio</button>
+                <button type="button" data-source-tab="custom" aria-pressed="false">Custom</button>
               </div>
               <!-- Hidden select for JS compat -->
               <select id="provider-select" aria-hidden="true" hidden>
@@ -38,6 +39,7 @@
                 <option value="kimi">Kimi</option>
                 <option value="deepseek">DeepSeek</option>
                 <option value="lmstudio">LM Studio</option>
+                <option value="custom">Custom</option>
               </select>
             </div>
 
@@ -82,14 +84,28 @@
               </label>
             </div>
 
-            <!-- Row 3: real provider controls (OpenRouter / LM Studio) -->
+            <!-- Row 3: real provider controls -->
             <div class="scenario-row" id="real-provider-controls" hidden>
-              <label class="scenario-field">
+              <label class="scenario-field" id="model-field">
                 <span class="scenario-field-label">Model</span>
                 <select id="model-select" data-default-model="deepseek/deepseek-v4-flash">
                   <option value="deepseek/deepseek-v4-flash">DeepSeek V4 Flash</option>
                 </select>
               </label>
+              <label class="scenario-field custom-provider-field" id="custom-endpoint-field" hidden>
+                <span class="scenario-field-label">Endpoint</span>
+                <input id="custom-endpoint-input" type="url" autocomplete="off" placeholder="https://api.example.com/v1/chat/completions" />
+              </label>
+              <label class="scenario-field custom-provider-field" id="custom-api-key-field" hidden>
+                <span class="scenario-field-label">API key</span>
+                <input id="custom-api-key-input" type="password" autocomplete="off" />
+              </label>
+              <label class="scenario-field custom-provider-field" id="custom-model-field" hidden>
+                <span class="scenario-field-label">Model</span>
+                <input id="custom-model-input" autocomplete="off" placeholder="model-id" />
+              </label>
+              <button id="custom-provider-test-button" type="button" class="provider-test-button" hidden>Test</button>
+              <span id="custom-provider-test-status" class="provider-test-status" hidden>Not tested</span>
               <label class="scenario-field lmstudio-url-field" id="lmstudio-url-field" hidden>
                 <span class="scenario-field-label">LM Studio URL</span>
                 <input id="lmstudio-base-url" value="http://127.0.0.1:1234/v1" autocomplete="off" />
