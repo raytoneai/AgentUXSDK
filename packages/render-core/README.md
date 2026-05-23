@@ -11,7 +11,11 @@ npm install @agent-ux/render-core
 ## Usage
 
 ```ts
-import { createAgentUXViewModel, defaultAgentUXRenderPolicy } from "@agent-ux/render-core";
+import {
+  createAgentUXViewModel,
+  defaultAgentUXRenderPolicy,
+  selectAggregateUsage,
+} from "@agent-ux/render-core";
 ```
 
 ## Package Boundary

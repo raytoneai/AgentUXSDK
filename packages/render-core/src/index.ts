@@ -256,6 +256,10 @@ export type AgentUXContextWindowView = {
   utilization?: number;
 };
 
+export type AgentUXUsageView = AgentUXUsage & {
+  cacheHitRatio?: number;
+};
+
 export type AgentUXViewModel = {
   runId?: string;
   title?: string;
@@ -267,7 +271,7 @@ export type AgentUXViewModel = {
   visibleMessages: AgentUXMessageTimelineItem[];
   activeTools: AgentUXToolTimelineItem[];
   errors: AgentUXErrorTimelineItem[];
-  usage?: AgentUXUsage;
+  usage?: AgentUXUsageView;
   contextWindow?: AgentUXContextWindowView;
   connection?: AgentUXConnectionView;
 };
@@ -364,7 +368,7 @@ export function createAgentUXViewModel(
   };
 
   if (run.usage !== undefined) {
-    viewModel.usage = run.usage;
+    viewModel.usage = toUsageView(run.usage);
   }
 
   const contextWindow = toContextWindowView(run.heartbeatContext);
@@ -373,6 +377,80 @@ export function createAgentUXViewModel(
   }
 
   return viewModel;
+}
+
+export function selectAggregateUsage(state: AgentUXState): AgentUXUsageView | undefined {
+  const usages = Object.values(state.runs)
+    .map((run) => run.usage)
+    .filter(isDefined);
+  if (usages.length === 0) {
+    return undefined;
+  }
+
+  const aggregate: AgentUXUsage = {};
+  addUsageNumber(aggregate, usages, "inputTokens");
+  addUsageNumber(aggregate, usages, "outputTokens");
+  addUsageNumber(aggregate, usages, "reasoningTokens");
+  addUsageNumber(aggregate, usages, "cacheCreationInputTokens");
+  addUsageNumber(aggregate, usages, "cacheReadInputTokens");
+  addUsageNumber(aggregate, usages, "cachedInputTokens");
+  addUsageNumber(aggregate, usages, "totalTokens");
+  addUsageNumber(aggregate, usages, "webSearchRequests");
+
+  const currencies = [...new Set(usages.map((usage) => usage.currency).filter(isDefined))];
+  if (currencies.length <= 1) {
+    addUsageNumber(aggregate, usages, "cost");
+  }
+  if (currencies.length === 1 && aggregate.cost !== undefined) {
+    aggregate.currency = currencies[0];
+  }
+
+  return toUsageView(aggregate);
+}
+
+type AgentUXUsageNumberKey = {
+  [K in keyof AgentUXUsage]-?: NonNullable<AgentUXUsage[K]> extends number ? K : never;
+}[keyof AgentUXUsage];
+
+function addUsageNumber(
+  aggregate: AgentUXUsage,
+  usages: readonly AgentUXUsage[],
+  key: AgentUXUsageNumberKey,
+): void {
+  let total = 0;
+  let found = false;
+  for (const usage of usages) {
+    const value = usage[key];
+    if (value !== undefined) {
+      total += value;
+      found = true;
+    }
+  }
+  if (found) {
+    aggregate[key] = total;
+  }
+}
+
+function toUsageView(usage: AgentUXUsage): AgentUXUsageView {
+  const view: AgentUXUsageView = { ...usage };
+  const cacheHitRatio = deriveCacheHitRatio(usage);
+  if (cacheHitRatio !== undefined) {
+    view.cacheHitRatio = cacheHitRatio;
+  }
+  return view;
+}
+
+function deriveCacheHitRatio(usage: AgentUXUsage): number | undefined {
+  if (usage.inputTokens === undefined || usage.inputTokens <= 0) {
+    return undefined;
+  }
+
+  const cacheReadTokens = usage.cacheReadInputTokens ?? usage.cachedInputTokens;
+  if (cacheReadTokens === undefined) {
+    return undefined;
+  }
+
+  return cacheReadTokens / usage.inputTokens;
 }
 
 function toContextWindowView(

@@ -509,6 +509,7 @@ function runFinishedPayload(
       inputTokens: usage.prompt_tokens,
       outputTokens: usage.completion_tokens,
       reasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
+      cacheReadInputTokens: usage.prompt_tokens_details?.cached_tokens,
       cachedInputTokens: usage.prompt_tokens_details?.cached_tokens,
       totalTokens: usage.total_tokens,
       cost: numberValue(usage.cost),

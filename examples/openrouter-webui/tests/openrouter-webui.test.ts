@@ -229,6 +229,8 @@ describe("openrouter-webui example", () => {
     expect(mainSource).not.toContain('submittedProvider === "fake" && event.runId');
     expect(mainSource).toContain("Provider raw capture appears here after a run emits provider chunks.");
     expect(mainSource).not.toContain("Provider raw capture available in Fake mode");
+    expect(mainSource).toContain("Cache hit ratio");
+    expect(mainSource).toContain("usage.cacheHitRatio");
     expect(existsSync(resolve(exampleRoot, "uiux-test.html"))).toBe(false);
   });
 
@@ -793,6 +795,7 @@ describe("openrouter-webui example", () => {
           inputTokens: 10,
           outputTokens: 6,
           reasoningTokens: 3,
+          cacheReadInputTokens: 4,
           cachedInputTokens: 4,
           totalTokens: 16,
           cost: 0.00042,

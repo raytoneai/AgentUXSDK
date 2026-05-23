@@ -495,6 +495,9 @@ function renderUsage(viewModel: AgentUXViewModel): void {
   if (usage?.cachedInputTokens !== undefined) {
     rows.push(["Cached input tokens", formatTokenCount(usage.cachedInputTokens)]);
   }
+  if (usage?.cacheHitRatio !== undefined) {
+    rows.push(["Cache hit ratio", `${(usage.cacheHitRatio * 100).toFixed(1)}%`]);
+  }
   if (usage?.totalTokens !== undefined) {
     rows.push(["Total tokens", formatTokenCount(usage.totalTokens)]);
   }

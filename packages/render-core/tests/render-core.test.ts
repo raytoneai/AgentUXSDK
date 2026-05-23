@@ -20,12 +20,25 @@ import {
   defaultAgentUXRenderPolicy,
   groupTimelineByScope,
   segmentAgentUXText,
+  selectAggregateUsage,
   splitAgentUXMessages,
 } from "../src/index";
 
 const meta = (seq: number, overrides: Partial<AgentUXEventBuilderMeta> = {}): AgentUXEventBuilderMeta => ({
   id: `evt_${seq}`,
   runId: "run_render",
+  seq,
+  ts: 1760000030000 + seq,
+  ...overrides,
+});
+
+const metaForRun = (
+  runId: string,
+  seq: number,
+  overrides: Partial<AgentUXEventBuilderMeta> = {},
+): AgentUXEventBuilderMeta => ({
+  id: `evt_${runId}_${seq}`,
+  runId,
   seq,
   ts: 1760000030000 + seq,
   ...overrides,
@@ -778,7 +791,7 @@ describe("Agent UX render-core view model", () => {
     expect(viewModel.contextWindow).toBeUndefined();
   });
 
-  it("forwards run.usage onto the view model when run.finished carries usage", () => {
+  it("derives usage cache hit ratio on the view model when run.finished carries usage", () => {
     const state = replayAgentUXEvents([
       agentUXEventBuilders.runStarted(meta(1), { title: "Usage" }),
       agentUXEventBuilders.runFinished(meta(2), {
@@ -786,7 +799,9 @@ describe("Agent UX render-core view model", () => {
           inputTokens: 100,
           outputTokens: 50,
           reasoningTokens: 20,
-          cachedInputTokens: 30,
+          cacheCreationInputTokens: 20,
+          cacheReadInputTokens: 30,
+          cachedInputTokens: 50,
           totalTokens: 150,
           cost: 0.012,
           currency: "USD",
@@ -800,10 +815,113 @@ describe("Agent UX render-core view model", () => {
       inputTokens: 100,
       outputTokens: 50,
       reasoningTokens: 20,
-      cachedInputTokens: 30,
+      cacheCreationInputTokens: 20,
+      cacheReadInputTokens: 30,
+      cachedInputTokens: 50,
+      cacheHitRatio: 0.3,
       totalTokens: 150,
       cost: 0.012,
       currency: "USD",
+    });
+    expect(state.runs.run_render?.usage).not.toHaveProperty("cacheHitRatio");
+  });
+
+  it("falls back to cachedInputTokens for usage cache hit ratio when cache read split is absent", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(meta(1), { title: "OpenAI-style usage" }),
+      agentUXEventBuilders.runFinished(meta(2), {
+        usage: {
+          inputTokens: 100,
+          outputTokens: 50,
+          cachedInputTokens: 25,
+          totalTokens: 150,
+        },
+      }),
+    ]);
+
+    expect(createAgentUXViewModel(state).usage).toMatchObject({
+      inputTokens: 100,
+      cachedInputTokens: 25,
+      cacheHitRatio: 0.25,
+    });
+  });
+
+  it("selects aggregate usage across runs without mutating runtime state", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(metaForRun("run_usage_a", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_usage_a", 2), {
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          cacheCreationInputTokens: 10,
+          cacheReadInputTokens: 30,
+          cachedInputTokens: 40,
+          totalTokens: 120,
+          cost: 0.01,
+          currency: "USD",
+          webSearchRequests: 1,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_usage_b", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_usage_b", 2), {
+        usage: {
+          inputTokens: 200,
+          outputTokens: 30,
+          cacheReadInputTokens: 40,
+          cachedInputTokens: 40,
+          totalTokens: 230,
+          cost: 0.02,
+          currency: "USD",
+          webSearchRequests: 2,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_no_usage", 1), {}),
+    ]);
+
+    expect(selectAggregateUsage(state)).toEqual({
+      inputTokens: 300,
+      outputTokens: 50,
+      cacheCreationInputTokens: 10,
+      cacheReadInputTokens: 70,
+      cachedInputTokens: 80,
+      totalTokens: 350,
+      cost: 0.03,
+      currency: "USD",
+      webSearchRequests: 3,
+      cacheHitRatio: 70 / 300,
+    });
+    expect(state.runs.run_usage_a?.usage).not.toHaveProperty("cacheHitRatio");
+    expect(selectAggregateUsage({ runs: {} })).toBeUndefined();
+  });
+
+  it("omits aggregate cost when runs report mixed currencies", () => {
+    const state = replayAgentUXEvents([
+      agentUXEventBuilders.runStarted(metaForRun("run_usage_usd", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_usage_usd", 2), {
+        usage: {
+          inputTokens: 10,
+          outputTokens: 5,
+          totalTokens: 15,
+          cost: 0.01,
+          currency: "USD",
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_usage_eur", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_usage_eur", 2), {
+        usage: {
+          inputTokens: 20,
+          outputTokens: 10,
+          totalTokens: 30,
+          cost: 0.02,
+          currency: "EUR",
+        },
+      }),
+    ]);
+
+    expect(selectAggregateUsage(state)).toEqual({
+      inputTokens: 30,
+      outputTokens: 15,
+      totalTokens: 45,
     });
   });
 

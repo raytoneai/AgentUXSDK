@@ -99,10 +99,20 @@ export type AgentUXViewModel = {
     resume?: { allowed: boolean; prompt?: string };
   };
   timeline: AgentUXTimelineItem[];
+  usage?: AgentUXUsage & {
+    cacheHitRatio?: number;
+  };
+  contextWindow?: {
+    tokenEstimate?: number;
+    contextWindow?: number;
+    utilization?: number;
+  };
   composer?: AgentUXComposerState;
   connection?: AgentUXConnectionView;
 };
 ```
+
+`cacheHitRatio` is derived in render-core from `cacheReadInputTokens / inputTokens` when cache-read split data is available, falling back to `cachedInputTokens / inputTokens` for providers that only report aggregate cache-hit tokens. Cross-run usage rollups should use `selectAggregateUsage(state)` as a pure selector; do not store aggregate usage on runtime state.
 
 Timeline item：
 
