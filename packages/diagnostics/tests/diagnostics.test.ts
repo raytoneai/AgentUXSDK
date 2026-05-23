@@ -179,6 +179,192 @@ describe("@agent-ux/diagnostics", () => {
     );
   });
 
+  it("reports missing usage only for run.finished events", () => {
+    const events: AgentUXEvent[] = [
+      agentUXEventBuilders.runStarted(metaForRun("run_missing_usage", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_missing_usage", 2), {}),
+      agentUXEventBuilders.runStarted(metaForRun("run_error_without_usage", 1), {}),
+      agentUXEventBuilders.runError(metaForRun("run_error_without_usage", 2), {
+        code: "provider_error",
+        category: "model",
+        retryable: false,
+        userMessage: "The model request failed.",
+      }),
+    ];
+
+    const bundle = inspectAgentUXEvents(events);
+
+    expect(bundle.findings).toContainEqual(
+      expect.objectContaining({
+        code: "usage_missing",
+        severity: "warning",
+        runId: "run_missing_usage",
+        seq: 2,
+        target: { kind: "event", id: "run_missing_usage:2" },
+      }),
+    );
+    expect(bundle.findings).not.toContainEqual(
+      expect.objectContaining({
+        code: "usage_missing",
+        runId: "run_error_without_usage",
+      }),
+    );
+  });
+
+  it("reports usage integrity, cache effectiveness, and cost schema findings", () => {
+    const events: AgentUXEvent[] = [
+      agentUXEventBuilders.runStarted(metaForRun("run_cache_ineffective", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_cache_ineffective", 2), {
+        usage: {
+          inputTokens: 1_500,
+          outputTokens: 20,
+          cachedInputTokens: 0,
+          totalTokens: 1_520,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_reasoning_dominant", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_reasoning_dominant", 2), {
+        usage: {
+          inputTokens: 100,
+          outputTokens: 100,
+          reasoningTokens: 75,
+          totalTokens: 200,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_usage_bad_total", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_usage_bad_total", 2), {
+        usage: {
+          inputTokens: 10,
+          outputTokens: 5,
+          reasoningTokens: 2,
+          totalTokens: 20,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_cache_bad_total", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_cache_bad_total", 2), {
+        usage: {
+          inputTokens: 50,
+          outputTokens: 5,
+          cacheCreationInputTokens: 20,
+          cacheReadInputTokens: 30,
+          cachedInputTokens: 40,
+          totalTokens: 55,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_cost_without_currency", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_cost_without_currency", 2), {
+        usage: {
+          inputTokens: 5,
+          outputTokens: 5,
+          totalTokens: 10,
+          cost: 0.001,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_currency_without_cost", 1), {}),
+      agentUXEventBuilders.runFinished(metaForRun("run_currency_without_cost", 2), {
+        usage: {
+          inputTokens: 5,
+          outputTokens: 5,
+          totalTokens: 10,
+          currency: "USD",
+        },
+      }),
+    ];
+
+    const bundle = inspectAgentUXEvents(events);
+
+    expect(bundle.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "prompt_cache_ineffective",
+          severity: "warning",
+          runId: "run_cache_ineffective",
+        }),
+        expect.objectContaining({
+          code: "reasoning_token_dominant",
+          severity: "info",
+          runId: "run_reasoning_dominant",
+        }),
+        expect.objectContaining({
+          code: "usage_inconsistency",
+          severity: "warning",
+          runId: "run_usage_bad_total",
+        }),
+        expect.objectContaining({
+          code: "cache_usage_inconsistency",
+          severity: "warning",
+          runId: "run_cache_bad_total",
+          details: expect.objectContaining({
+            expectedCachedInputTokens: 50,
+            cachedInputTokens: 40,
+          }),
+        }),
+        expect.objectContaining({
+          code: "usage_cost_without_currency",
+          severity: "warning",
+          runId: "run_cost_without_currency",
+        }),
+        expect.objectContaining({
+          code: "usage_currency_without_cost",
+          severity: "warning",
+          runId: "run_currency_without_cost",
+        }),
+      ]),
+    );
+  });
+
+  it("reports context utilization findings and detects compaction scope", () => {
+    const events: AgentUXEvent[] = [
+      agentUXEventBuilders.runStarted(metaForRun("run_context_near", 1), {}),
+      agentUXEventBuilders.stepStarted(metaForRun("run_context_near", 2), {
+        stepId: "step_compact",
+        label: "Compact context",
+        kind: "custom",
+        scope: { kind: "compaction" },
+      }),
+      agentUXEventBuilders.heartbeat(metaForRun("run_context_near", 3), {
+        serverTime: 1_760_000_000_003,
+        context: {
+          tokenEstimate: 900,
+          contextWindow: 1_000,
+        },
+      }),
+      agentUXEventBuilders.runStarted(metaForRun("run_context_over", 1), {}),
+      agentUXEventBuilders.heartbeat(metaForRun("run_context_over", 2), {
+        serverTime: 1_760_000_000_002,
+        context: {
+          tokenEstimate: 1_000,
+          contextWindow: 1_000,
+        },
+      }),
+    ];
+
+    const bundle = inspectAgentUXEvents(events);
+
+    expect(bundle.findings).toContainEqual(
+      expect.objectContaining({
+        code: "context_near_limit",
+        severity: "warning",
+        runId: "run_context_near",
+        details: expect.objectContaining({
+          utilization: 0.9,
+          compactionStepIds: ["step_compact"],
+        }),
+      }),
+    );
+    expect(bundle.findings).toContainEqual(
+      expect.objectContaining({
+        code: "context_over_limit",
+        severity: "warning",
+        runId: "run_context_over",
+        details: expect.objectContaining({
+          utilization: 1,
+          compactionStepIds: [],
+        }),
+      }),
+    );
+  });
+
   it("splits the latest streaming message as active without dropping later historical messages", () => {
     const events: AgentUXEvent[] = [
       agentUXEventBuilders.runStarted(meta(1), {}),

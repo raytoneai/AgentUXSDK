@@ -1,6 +1,7 @@
 import type {
   AgentUXEvent,
   AgentUXEventType,
+  AgentUXUsage,
   AgentUXVisibility,
 } from "@agent-ux/protocol";
 import {
@@ -36,7 +37,16 @@ export type AgentUXDiagnosticFinding = {
     | "tool_approval_missing_correlation"
     | "tool_unfinished"
     | "privacy_leak"
-    | "raw_error_visible_in_debug_model";
+    | "raw_error_visible_in_debug_model"
+    | "usage_missing"
+    | "prompt_cache_ineffective"
+    | "reasoning_token_dominant"
+    | "context_near_limit"
+    | "context_over_limit"
+    | "usage_inconsistency"
+    | "cache_usage_inconsistency"
+    | "usage_cost_without_currency"
+    | "usage_currency_without_cost";
   severity: AgentUXDiagnosticSeverity;
   message: string;
   runId?: string;
@@ -314,6 +324,10 @@ function buildFindings(
   const findings: AgentUXDiagnosticFinding[] = [];
 
   for (const event of events) {
+    if (event.type === "run.finished") {
+      findings.push(...buildUsageFindings(event));
+    }
+
     if (
       event.type === "tool.call.awaiting_approval" &&
       !event.payload.metadata?.correlationId
@@ -379,6 +393,8 @@ function buildFindings(
         });
       }
     }
+
+    findings.push(...buildContextFindings(run));
   }
 
   for (const run of Object.values(state.runs).sort((left, right) => left.runId.localeCompare(right.runId))) {
@@ -414,6 +430,215 @@ function buildFindings(
   }
 
   return findings;
+}
+
+function buildUsageFindings(
+  event: Extract<AgentUXEvent, { type: "run.finished" }>,
+): AgentUXDiagnosticFinding[] {
+  const usage = event.payload.usage;
+  if (usage === undefined) {
+    return [{
+      code: "usage_missing",
+      severity: "warning",
+      message: `Run ${event.runId} finished without usage data.`,
+      runId: event.runId,
+      seq: event.seq,
+      target: { kind: "event", id: `${event.runId}:${event.seq}` },
+    }];
+  }
+
+  const findings: AgentUXDiagnosticFinding[] = [];
+
+  if (usage.cachedInputTokens === 0 && (usage.inputTokens ?? 0) > 1_000) {
+    findings.push({
+      code: "prompt_cache_ineffective",
+      severity: "warning",
+      message: `Run ${event.runId} reported ${usage.inputTokens} input tokens and no cached input tokens.`,
+      runId: event.runId,
+      seq: event.seq,
+      target: { kind: "run", id: event.runId },
+      details: pickUsageDetails(usage, [
+        "inputTokens",
+        "cachedInputTokens",
+        "cacheCreationInputTokens",
+        "cacheReadInputTokens",
+      ]),
+    });
+  }
+
+  if (
+    usage.reasoningTokens !== undefined &&
+    usage.outputTokens !== undefined &&
+    usage.reasoningTokens > usage.outputTokens / 2
+  ) {
+    findings.push({
+      code: "reasoning_token_dominant",
+      severity: "info",
+      message: `Run ${event.runId} spent most output tokens on reasoning.`,
+      runId: event.runId,
+      seq: event.seq,
+      target: { kind: "run", id: event.runId },
+      details: pickUsageDetails(usage, ["outputTokens", "reasoningTokens"]),
+    });
+  }
+
+  const acceptedTotals = acceptedTotalTokens(usage);
+  if (
+    usage.totalTokens !== undefined &&
+    acceptedTotals.length > 0 &&
+    !acceptedTotals.includes(usage.totalTokens)
+  ) {
+    findings.push({
+      code: "usage_inconsistency",
+      severity: "warning",
+      message: `Run ${event.runId} reported totalTokens that do not match token components.`,
+      runId: event.runId,
+      seq: event.seq,
+      target: { kind: "run", id: event.runId },
+      details: {
+        ...pickUsageDetails(usage, [
+          "inputTokens",
+          "outputTokens",
+          "reasoningTokens",
+          "totalTokens",
+        ]),
+        acceptedTotalTokens: acceptedTotals,
+      },
+    });
+  }
+
+  const expectedCachedInputTokens = splitCachedInputTokens(usage);
+  if (
+    expectedCachedInputTokens !== undefined &&
+    usage.cachedInputTokens !== undefined &&
+    usage.cachedInputTokens !== expectedCachedInputTokens
+  ) {
+    findings.push({
+      code: "cache_usage_inconsistency",
+      severity: "warning",
+      message: `Run ${event.runId} reported cachedInputTokens that do not match cache split fields.`,
+      runId: event.runId,
+      seq: event.seq,
+      target: { kind: "run", id: event.runId },
+      details: {
+        ...pickUsageDetails(usage, [
+          "cacheCreationInputTokens",
+          "cacheReadInputTokens",
+          "cachedInputTokens",
+        ]),
+        expectedCachedInputTokens,
+      },
+    });
+  }
+
+  if (usage.cost !== undefined && usage.currency === undefined) {
+    findings.push({
+      code: "usage_cost_without_currency",
+      severity: "warning",
+      message: `Run ${event.runId} reported usage cost without a currency.`,
+      runId: event.runId,
+      seq: event.seq,
+      target: { kind: "run", id: event.runId },
+      details: pickUsageDetails(usage, ["cost"]),
+    });
+  }
+
+  if (usage.currency !== undefined && usage.cost === undefined) {
+    findings.push({
+      code: "usage_currency_without_cost",
+      severity: "warning",
+      message: `Run ${event.runId} reported usage currency without a cost.`,
+      runId: event.runId,
+      seq: event.seq,
+      target: { kind: "run", id: event.runId },
+      details: pickUsageDetails(usage, ["currency"]),
+    });
+  }
+
+  return findings;
+}
+
+function buildContextFindings(run: AgentUXRunState): AgentUXDiagnosticFinding[] {
+  const { tokenEstimate, contextWindow } = run.heartbeatContext ?? {};
+  if (
+    tokenEstimate === undefined ||
+    contextWindow === undefined ||
+    contextWindow <= 0
+  ) {
+    return [];
+  }
+
+  const utilization = tokenEstimate / contextWindow;
+  if (utilization <= 0.85) {
+    return [];
+  }
+
+  const compactionStepIds = Object.values(run.steps)
+    .filter((step) => step.scope?.kind === "compaction")
+    .map((step) => step.stepId)
+    .sort();
+  const details = {
+    tokenEstimate,
+    contextWindow,
+    utilization,
+    compactionStepIds,
+  };
+
+  if (utilization >= 1) {
+    return [{
+      code: "context_over_limit",
+      severity: "warning",
+      message: `Run ${run.runId} context utilization is at or over the reported context window.`,
+      runId: run.runId,
+      target: { kind: "run", id: run.runId },
+      details,
+    }];
+  }
+
+  return [{
+    code: "context_near_limit",
+    severity: "warning",
+    message: `Run ${run.runId} context utilization is above 85%.`,
+    runId: run.runId,
+    target: { kind: "run", id: run.runId },
+    details,
+  }];
+}
+
+function acceptedTotalTokens(usage: AgentUXUsage): number[] {
+  if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
+    return [];
+  }
+
+  const accepted = [usage.inputTokens + usage.outputTokens];
+  if (usage.reasoningTokens !== undefined) {
+    accepted.push(usage.inputTokens + usage.outputTokens + usage.reasoningTokens);
+  }
+  return [...new Set(accepted)];
+}
+
+function splitCachedInputTokens(usage: AgentUXUsage): number | undefined {
+  if (
+    usage.cacheCreationInputTokens === undefined &&
+    usage.cacheReadInputTokens === undefined
+  ) {
+    return undefined;
+  }
+
+  return (usage.cacheCreationInputTokens ?? 0) + (usage.cacheReadInputTokens ?? 0);
+}
+
+function pickUsageDetails<T extends keyof AgentUXUsage>(
+  usage: AgentUXUsage,
+  keys: readonly T[],
+): Partial<Pick<AgentUXUsage, T>> {
+  const details: Partial<Pick<AgentUXUsage, T>> = {};
+  for (const key of keys) {
+    if (usage[key] !== undefined) {
+      details[key] = usage[key];
+    }
+  }
+  return details;
 }
 
 function createDebugViewModelsByRun(state: AgentUXState): Map<string, AgentUXViewModel> {
