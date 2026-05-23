@@ -20,7 +20,7 @@ import {
 
 import "./app.css";
 
-type ProviderId = "fake" | "openrouter" | "lmstudio";
+type ProviderId = string;
 
 type WorkbenchDebugTrace = {
   traceId: string;
@@ -42,14 +42,14 @@ type ModelOption = {
 };
 
 type ProviderStatusResponse = {
-  provider: "openrouter";
+  provider: string;
   configured: boolean;
   source: "server-env";
 };
 
 type ModelsResponse = {
-  provider: "openrouter";
-  source: "remote" | "fallback";
+  provider: string;
+  source: "remote" | "fallback" | "catalog";
   warning?: string;
   models: ModelOption[];
 };
@@ -327,8 +327,8 @@ async function startRun(options: { resume: boolean }): Promise<void> {
             demoTool: demoToolInput.checked,
             demoArtifact: demoArtifactInput.checked,
             demoCapability: demoCapabilityInput.checked,
-            reasoning: reasoningRequestPolicy(),
-            excludeReasoning: excludeReasoningInput.checked,
+            reasoning: selectedProvider() === "openrouter" ? reasoningRequestPolicy() : undefined,
+            excludeReasoning: selectedProvider() === "openrouter" ? excludeReasoningInput.checked : undefined,
             messages: conversationHistory.length > 0 ? conversationHistory : undefined,
           }),
       signal: abortController.signal,
@@ -911,7 +911,7 @@ function renderFlowInspector(viewModel: AgentUXViewModel): HTMLElement {
     ? "Fake preset generator (server-side, deterministic)"
     : currentProvider === "lmstudio"
       ? "LM Studio OpenAI-compatible stream"
-      : "OpenRouter streaming response";
+      : `${providerDisplayName(currentProvider)} OpenAI-compatible stream`;
   const providerStageData = currentProvider === "fake"
     ? { provider: "fake", preset: presetInput.value, endpoint: "/api/runs (fake)" }
     : {
@@ -919,7 +919,7 @@ function renderFlowInspector(viewModel: AgentUXViewModel): HTMLElement {
       model: submittedModel ?? modelSelect.value,
       endpoint: currentProvider === "lmstudio"
         ? `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`
-        : "https://openrouter.ai/api/v1/chat/completions",
+        : providerEndpointHint(currentProvider),
     };
 
   grid.append(
@@ -1388,9 +1388,14 @@ function renderEndpointReference(): void {
       ["POST", "/api/v1/chat", "LM Studio API chat"],
       ["POST", "/api/v1/models/load", "LM Studio API model load"],
     ]
-    : [
+    : provider === "openrouter"
+      ? [
       ["GET", "/api/v1/models", "OpenRouter model catalog"],
       ["POST", "/api/v1/chat/completions", "OpenRouter streaming chat"],
+      ]
+      : [
+      ["GET", "/v1/models", `${providerDisplayName(provider)} model catalog or provider-config fallback`],
+      ["POST", "/v1/chat/completions", "OpenAI-compatible streaming chat"],
     ];
 
   endpointList.replaceChildren(...rows.map(([method, path, note]) => {
@@ -1753,11 +1758,12 @@ async function loadModelOptions(): Promise<void> {
 
 async function loadOpenRouterModels(): Promise<void> {
   const preferred = modelSelect.value || modelSelect.dataset.defaultModel || "";
+  const providerParam = encodeURIComponent(selectedProvider());
 
   try {
     const [_status, response] = await Promise.all([
-      fetchJSON<ProviderStatusResponse>("/api/provider-status"),
-      fetchJSON<ModelsResponse>("/api/models"),
+      fetchJSON<ProviderStatusResponse>(`/api/provider-status?provider=${providerParam}`),
+      fetchJSON<ModelsResponse>(`/api/models?provider=${providerParam}`),
     ]);
     renderModelOptions(response.models, preferred);
   } catch {
@@ -1813,6 +1819,7 @@ function applySourceMode(): void {
   const source = selectedProvider();
   const isFake = source === "fake";
   const isLMStudio = source === "lmstudio";
+  const isOpenRouter = source === "openrouter";
   const isReal = !isFake;
 
   fakeControls.hidden = !isFake;
@@ -1834,11 +1841,11 @@ function applySourceMode(): void {
 
   demoToolInput.disabled = false;
 
-  // Reasoning mode: only for OpenRouter
+  // Reasoning mode: only for OpenRouter-specific request extensions.
   const reasoningModeField = document.getElementById("reasoning-mode-field");
   const excludeReasoningField = document.getElementById("exclude-reasoning-field");
-  if (reasoningModeField) reasoningModeField.hidden = !isReal || isLMStudio;
-  if (excludeReasoningField) (excludeReasoningField as HTMLElement).hidden = !isReal || isLMStudio;
+  if (reasoningModeField) reasoningModeField.hidden = !isReal || !isOpenRouter;
+  if (excludeReasoningField) (excludeReasoningField as HTMLElement).hidden = !isReal || !isOpenRouter;
 
   // Source tab buttons
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-source-tab]")) {
@@ -1859,7 +1866,7 @@ function selectDebugTab(name: string): void {
 function selectedProvider(): ProviderId {
   if (providerSelect.value === "lmstudio") return "lmstudio";
   if (providerSelect.value === "fake") return "fake";
-  return "openrouter";
+  return providerSelect.value || "openrouter";
 }
 
 function workbenchView(): "chat" | "flow" {
@@ -2277,6 +2284,25 @@ function stableJSONStringify(value: unknown): string {
 
 function trimTrailingSlash(value: string): string {
   return value.trim().replace(/\/+$/, "");
+}
+
+function providerDisplayName(provider: ProviderId): string {
+  switch (provider) {
+    case "openrouter": return "OpenRouter";
+    case "kimi": return "Kimi";
+    case "deepseek": return "DeepSeek";
+    case "lmstudio": return "LM Studio";
+    default: return provider;
+  }
+}
+
+function providerEndpointHint(provider: ProviderId): string {
+  switch (provider) {
+    case "kimi": return "https://api.moonshot.cn/v1/chat/completions";
+    case "deepseek": return "https://api.deepseek.com/chat/completions";
+    case "openrouter": return "https://openrouter.ai/api/v1/chat/completions";
+    default: return "provider-config chatCompletionsUrl";
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

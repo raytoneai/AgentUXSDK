@@ -20,6 +20,13 @@ import {
 } from "@agent-ux/protocol";
 import { inspectAgentUXEvents } from "@agent-ux/diagnostics";
 import {
+  defaultAgentUXProviderConfigs,
+  getAgentUXProviderConfig,
+  validateAgentUXProviderApiKey,
+  type AgentUXProviderConfig,
+  type AgentUXProviderId,
+} from "@agent-ux/provider-config";
+import {
   createAgentUXSSEWriter,
   type AgentUXSSEWriter,
 } from "@agent-ux/transport-sse";
@@ -29,6 +36,7 @@ import {
   executeDemoOpenRouterTool,
   invalidRunRequestChunk,
   missingOpenRouterApiKeyChunk,
+  missingProviderApiKeyChunk,
   resumeBufferMissChunk,
   toOpenRouterNormalizedAdapterChunks,
 } from "./agentux-stream";
@@ -92,7 +100,12 @@ export type OpenRouterExampleEnv = {
   excludeReasoning?: boolean;
 };
 
-type RunProvider = "fake" | "openrouter" | "lmstudio";
+type ConfiguredProviderEnv = OpenRouterExampleEnv & {
+  provider: AgentUXProviderConfig;
+  envVarName: string;
+};
+
+type RunProvider = "fake" | "lmstudio" | AgentUXProviderId;
 
 type RunSubscriber = {
   writer: AgentUXSSEWriter;
@@ -115,6 +128,7 @@ type RunSession = {
 };
 
 type OpenRouterContinuationConfig = {
+  provider: AgentUXProviderConfig;
   apiKey: string;
   model: string;
   messages: OpenRouterChatMessage[];
@@ -226,10 +240,11 @@ export async function handleApiRequest(
       return true;
     }
 
-    const env = loadOpenRouterEnv();
+    const provider = configuredProviderValue(url.searchParams.get("provider"));
+    const env = loadConfiguredProviderEnv(provider.id);
     sendJSON(res, 200, {
-      provider: "openrouter",
-      configured: getOpenRouterApiKeyValidationError(env.apiKey) === undefined,
+      provider: provider.id,
+      configured: getProviderApiKeyValidationError(provider, env.apiKey) === undefined,
       source: "server-env",
     });
     return true;
@@ -242,7 +257,7 @@ export async function handleApiRequest(
       return true;
     }
 
-    await handleModelsRequest(res);
+    await handleModelsRequest(res, configuredProviderValue(url.searchParams.get("provider")));
     return true;
   }
 
@@ -308,7 +323,7 @@ export async function handleApiRequest(
   const requestedRunId = stringValue(url.searchParams.get("runId")) ?? stringValue(body.runId);
   const prompt = stringValue(body.prompt);
   const provider = providerValue(body.provider);
-  const model = stringValue(body.model) ?? loadOpenRouterEnv().model;
+  const requestedModel = stringValue(body.model);
   const lmStudioBaseUrl = stringValue(body.lmStudioBaseUrl) ?? DEFAULT_LM_STUDIO_BASE_URL;
   const demoTool = booleanValue(body.demoTool);
   const demoArtifact = booleanValue(body.demoArtifact);
@@ -337,7 +352,12 @@ export async function handleApiRequest(
     return true;
   }
 
-  const env = loadOpenRouterEnv();
+  const providerConfig = provider === "fake" || provider === "lmstudio"
+    ? undefined
+    : configuredProviderValue(provider);
+  const env = providerConfig === undefined
+    ? loadOpenRouterEnv()
+    : loadConfiguredProviderEnv(providerConfig.id);
   const runId = createRunId();
   const session = createSession(runId);
   attachSubscriber(req, res, session, afterSeq);
@@ -368,12 +388,14 @@ export async function handleApiRequest(
   if (provider === "lmstudio") {
     startLMStudioRun(session, {
       baseUrl: lmStudioBaseUrl,
-      model: model || DEFAULT_LM_STUDIO_MODEL,
+      model: requestedModel || DEFAULT_LM_STUDIO_MODEL,
       messages: runMessages,
       demoTool,
     });
   } else {
+    const model = requestedModel ?? env.model;
     startOpenRouterRun(session, {
+      provider: providerConfig ?? configuredProviderValue("openrouter"),
       apiKey: env.apiKey,
       model,
       referer: env.referer,
@@ -388,12 +410,24 @@ export async function handleApiRequest(
   return true;
 }
 
-async function handleModelsRequest(res: ServerResponse): Promise<void> {
-  const env = loadOpenRouterEnv();
+async function handleModelsRequest(
+  res: ServerResponse,
+  provider: AgentUXProviderConfig,
+): Promise<void> {
+  if (provider.id !== "openrouter") {
+    sendJSON(res, 200, {
+      provider: provider.id,
+      source: "catalog",
+      models: providerModels(provider),
+    });
+    return;
+  }
+
+  const env = loadConfiguredProviderEnv(provider.id);
   const keyError = getOpenRouterApiKeyValidationError(env.apiKey);
   if (keyError) {
     sendJSON(res, 200, {
-      provider: "openrouter",
+      provider: provider.id,
       source: "fallback",
       warning: keyError,
       models: FALLBACK_OPENROUTER_MODELS,
@@ -403,13 +437,13 @@ async function handleModelsRequest(res: ServerResponse): Promise<void> {
 
   try {
     sendJSON(res, 200, {
-      provider: "openrouter",
+      provider: provider.id,
       source: "remote",
       models: await fetchOpenRouterModels({ apiKey: env.apiKey }),
     });
   } catch (error) {
     sendJSON(res, 200, {
-      provider: "openrouter",
+      provider: provider.id,
       source: "fallback",
       warning: error instanceof Error ? error.message : "Failed to fetch OpenRouter models.",
       models: FALLBACK_OPENROUTER_MODELS,
@@ -452,6 +486,98 @@ export function loadOpenRouterEnv(): OpenRouterExampleEnv {
     referer: optionalEnv(process.env.OPENROUTER_HTTP_REFERER ?? fileEnv.OPENROUTER_HTTP_REFERER),
     appTitle: optionalEnv(process.env.OPENROUTER_APP_TITLE ?? fileEnv.OPENROUTER_APP_TITLE),
   };
+}
+
+function loadConfiguredProviderEnv(providerId: AgentUXProviderId): ConfiguredProviderEnv {
+  const provider = configuredProviderValue(providerId);
+  const fileEnv = {
+    ...readDotEnv(envPath),
+    ...readDotEnv(optionalEnv(process.env.AGENT_UX_OPENROUTER_ENV_PATH)),
+  };
+  const keyNames = providerApiKeyEnvVarNames(provider.id);
+  const modelNames = providerModelEnvVarNames(provider.id);
+
+  return {
+    provider,
+    apiKey: firstEnvValue(fileEnv, keyNames) ?? "",
+    model: firstEnvValue(fileEnv, modelNames) ?? provider.models[0]?.id ?? DEFAULT_OPENROUTER_MODEL,
+    referer: provider.id === "openrouter"
+      ? optionalEnv(process.env.OPENROUTER_HTTP_REFERER ?? fileEnv.OPENROUTER_HTTP_REFERER)
+      : undefined,
+    appTitle: provider.id === "openrouter"
+      ? optionalEnv(process.env.OPENROUTER_APP_TITLE ?? fileEnv.OPENROUTER_APP_TITLE)
+      : undefined,
+    envVarName: keyNames[0] ?? "PROVIDER_API_KEY",
+  };
+}
+
+function firstEnvValue(
+  fileEnv: Record<string, string>,
+  names: readonly string[],
+): string | undefined {
+  for (const name of names) {
+    const value = optionalEnv(process.env[name] ?? fileEnv[name]);
+    if (value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function providerApiKeyEnvVarNames(providerId: AgentUXProviderId): string[] {
+  const envName = providerEnvName(providerId);
+  const names = [`${envName}_API_KEY`, `AGENT_UX_${envName}_API_KEY`];
+  if (providerId === "kimi") {
+    names.push("MOONSHOT_API_KEY");
+  }
+  return names;
+}
+
+function providerModelEnvVarNames(providerId: AgentUXProviderId): string[] {
+  const envName = providerEnvName(providerId);
+  return [`${envName}_MODEL`, `AGENT_UX_${envName}_MODEL`];
+}
+
+function providerEnvName(providerId: AgentUXProviderId): string {
+  return providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+}
+
+function getProviderApiKeyValidationError(
+  provider: AgentUXProviderConfig,
+  apiKey: string,
+): string | undefined {
+  if (provider.id === "openrouter") {
+    return getOpenRouterApiKeyValidationError(apiKey);
+  }
+  const firstError = validateAgentUXProviderApiKey(provider, apiKey)[0];
+  return firstError?.message;
+}
+
+function configuredProviderValue(value: unknown): AgentUXProviderConfig {
+  if (typeof value === "string") {
+    const provider = getAgentUXProviderConfig(defaultAgentUXProviderConfigs, value);
+    if (provider) {
+      return provider;
+    }
+  }
+  const fallback = getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "openrouter");
+  if (!fallback) {
+    throw new Error("OpenRouter provider config is missing.");
+  }
+  return fallback;
+}
+
+function providerModels(provider: AgentUXProviderConfig) {
+  return provider.models.map((model) => ({
+    id: model.id,
+    name: model.name,
+    family: model.providerName,
+    contextLength: model.contextLength,
+    maxOutputTokens: model.maxOutputTokens,
+    contextLengthSource: "estimated" as const,
+    maxOutputTokensSource: "estimated" as const,
+    ...(model.capabilities !== undefined ? { capabilities: model.capabilities } : {}),
+  }));
 }
 
 function createSession(runId: string): RunSession {
@@ -551,6 +677,7 @@ async function sendReplayBufferMiss(
 function startOpenRouterRun(
   session: RunSession,
   options: {
+    provider: AgentUXProviderConfig;
     apiKey: string;
     model: string;
     messages: OpenRouterChatMessage[];
@@ -566,6 +693,7 @@ function startOpenRouterRun(
   }
   session.started = true;
   session.openRouter = {
+    provider: options.provider,
     apiKey: options.apiKey,
     model: options.model,
     messages: options.messages,
@@ -583,8 +711,17 @@ function startOpenRouterRun(
       now: Date.now,
     };
 
+    const providerTraceName = options.provider.id;
     const chunks = options.apiKey.trim().length === 0
-      ? traceAdapterNormalizedChunks(session, [missingOpenRouterApiKeyChunk()], "openrouter")
+      ? traceAdapterNormalizedChunks(session, [
+        options.provider.id === "openrouter"
+          ? missingOpenRouterApiKeyChunk()
+          : missingProviderApiKeyChunk({
+            providerId: options.provider.id,
+            providerLabel: options.provider.displayName ?? options.provider.name,
+            envVarName: providerApiKeyEnvVarNames(options.provider.id)[0] ?? "PROVIDER_API_KEY",
+          }),
+      ], providerTraceName)
       : traceAdapterNormalizedChunks(
         session,
         toOpenRouterNormalizedAdapterChunks(
@@ -594,6 +731,8 @@ function startOpenRouterRun(
               apiKey: options.apiKey,
               model: options.model,
               messages: options.messages,
+              chatCompletionsUrl: options.provider.chatCompletionsUrl,
+              providerLabel: options.provider.displayName ?? options.provider.name,
               referer: options.referer,
               appTitle: options.appTitle,
               signal: abortController?.signal,
@@ -602,11 +741,16 @@ function startOpenRouterRun(
               reasoning: options.reasoning,
               excludeReasoning: options.excludeReasoning,
             }),
-            "openrouter",
+            providerTraceName,
           ),
-          { model: options.model, executeDemoTools: false },
+          {
+            model: options.model,
+            providerName: providerTraceName,
+            title: `${options.provider.displayName ?? options.provider.name} chat`,
+            executeDemoTools: false,
+          },
         ),
-        "openrouter",
+        providerTraceName,
       );
     const events = normalizeAgentUXAdapterChunks(chunks, context);
 
@@ -1166,18 +1310,23 @@ function startOpenRouterToolContinuation(
           apiKey: config.apiKey,
           model: config.model,
           messages: buildOpenRouterToolContinuationMessages(config.messages, pending, result),
+          chatCompletionsUrl: config.provider.chatCompletionsUrl,
+          providerLabel: config.provider.displayName ?? config.provider.name,
           referer: config.referer,
           appTitle: config.appTitle,
           signal: abortController.signal,
           reasoning: config.reasoning,
           excludeReasoning: config.excludeReasoning,
         }),
-        "openrouter",
+        config.provider.id,
       );
       const chunks = traceAdapterNormalizedChunks(
         session,
-        skipRunStartedChunks(toOpenRouterNormalizedAdapterChunks(rawChunks, { model: config.model })),
-        "openrouter",
+        skipRunStartedChunks(toOpenRouterNormalizedAdapterChunks(rawChunks, {
+          model: config.model,
+          providerName: config.provider.id,
+        })),
+        config.provider.id,
       );
       const events = normalizeAgentUXAdapterChunks(chunks, context, {
         synthesizeRunStarted: false,
@@ -1541,6 +1690,9 @@ function stringValue(value: unknown): string | undefined {
 function providerValue(value: unknown): RunProvider {
   if (value === "lmstudio") return "lmstudio";
   if (value === "fake") return "fake";
+  if (typeof value === "string" && getAgentUXProviderConfig(defaultAgentUXProviderConfigs, value)) {
+    return value;
+  }
   return "openrouter";
 }
 

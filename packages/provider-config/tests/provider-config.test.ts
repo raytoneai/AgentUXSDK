@@ -120,5 +120,7 @@ describe("@agent-ux/provider-config", () => {
       packageName: "@agent-ux/adapters-gemini",
       name: "gemini",
     });
+    expect(getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "kimi")?.models.map((model) => model.id))
+      .toContain("kimi-k2.6");
   });
 });

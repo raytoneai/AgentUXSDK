@@ -308,8 +308,10 @@ export const defaultAgentUXProviderConfigs: AgentUXProviderConfig[] = [
     apiKeyRule: { prefix: "sk-", label: "Kimi/Moonshot" },
     adapter: OPENAI_ADAPTER,
     models: [
-      model("moonshot-v1-8k", "Moonshot v1 8K", "Moonshot", 8_000, 4_096, 0.7, ["tools"]),
-      model("moonshot-v1-128k", "Moonshot v1 128K", "Moonshot", 128_000, 4_096, 0.7, ["long-context", "tools", "web-search"]),
+      model("kimi-k2.6", "Kimi K2.6", "Kimi", 262_144, 32_768, 0.7, ["reasoning", "vision", "code", "long-context", "tools"]),
+      model("kimi-k2.5", "Kimi K2.5", "Kimi", 262_144, 32_768, 0.7, ["reasoning", "vision", "code", "long-context", "tools"]),
+      model("kimi-k2-thinking", "Kimi K2 Thinking", "Kimi", 262_144, 32_768, 0.7, ["reasoning", "code", "long-context", "tools"]),
+      model("moonshot-v1", "Moonshot v1", "Moonshot", 128_000, 4_096, 0.7, ["long-context", "tools", "web-search"]),
     ],
     createTestRequest: bearerGet("https://api.moonshot.cn/v1/models"),
   },

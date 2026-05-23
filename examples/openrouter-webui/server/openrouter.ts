@@ -207,6 +207,8 @@ export type OpenRouterChatStreamOptions = ReasoningAdapterOptions & {
   apiKey: string;
   model: string;
   messages: OpenRouterChatMessage[];
+  chatCompletionsUrl?: string;
+  providerLabel?: string;
   referer?: string;
   appTitle?: string;
   signal?: AbortSignal;
@@ -317,6 +319,8 @@ export async function* streamOpenRouterChatCompletions(
   options: OpenRouterChatStreamOptions,
 ): AsyncIterable<OpenRouterChatCompletionChunk> {
   const fetchImpl = options.fetchFn ?? fetch;
+  const chatCompletionsUrl = options.chatCompletionsUrl ?? "https://openrouter.ai/api/v1/chat/completions";
+  const providerLabel = options.providerLabel ?? "OpenRouter";
   const headers: Record<string, string> = {
     Authorization: `Bearer ${options.apiKey}`,
     "Content-Type": "application/json",
@@ -343,7 +347,7 @@ export async function* streamOpenRouterChatCompletions(
   }
   applyOpenRouterReasoningOptions(body, options);
 
-  const response = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
+  const response = await fetchImpl(chatCompletionsUrl, {
     method: "POST",
     headers,
     signal: options.signal,
@@ -353,7 +357,7 @@ export async function* streamOpenRouterChatCompletions(
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     throw new OpenRouterRequestError(
-      text || `OpenRouter request failed with HTTP ${response.status}.`,
+      text || `${providerLabel} request failed with HTTP ${response.status}.`,
       {
         status: response.status,
         code: String(response.status),
@@ -363,7 +367,7 @@ export async function* streamOpenRouterChatCompletions(
   }
 
   if (!response.body) {
-    throw new OpenRouterRequestError("OpenRouter response did not include a stream body.", {
+    throw new OpenRouterRequestError(`${providerLabel} response did not include a stream body.`, {
       code: "OPENROUTER_EMPTY_STREAM",
       retryable: true,
     });

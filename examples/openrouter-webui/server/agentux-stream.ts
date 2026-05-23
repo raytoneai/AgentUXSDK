@@ -442,14 +442,26 @@ function toolIndexKey(choiceIndex: number | undefined, toolIndex: number | undef
 }
 
 export function missingOpenRouterApiKeyChunk(): AgentUXNormalizedAdapterChunk {
+  return missingProviderApiKeyChunk({
+    providerId: "openrouter",
+    providerLabel: "OpenRouter",
+    envVarName: "OPENROUTER_API_KEY",
+  });
+}
+
+export function missingProviderApiKeyChunk(options: {
+  providerId: string;
+  providerLabel: string;
+  envVarName: string;
+}): AgentUXNormalizedAdapterChunk {
   return {
     type: "run.error",
     payload: {
-      code: "OPENROUTER_API_KEY_MISSING",
+      code: `${options.providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY_MISSING`,
       category: "auth",
       retryable: false,
-      userMessage: "Set OPENROUTER_API_KEY on the local server before starting a run.",
-      developerMessage: "Missing OPENROUTER_API_KEY.",
+      userMessage: `Set ${options.envVarName} on the local server before starting a run.`,
+      developerMessage: `Missing ${options.envVarName} for ${options.providerLabel}.`,
     },
   };
 }

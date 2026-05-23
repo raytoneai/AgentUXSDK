@@ -231,6 +231,8 @@ describe("openrouter-webui example", () => {
     expect(mainSource).not.toContain("Provider raw capture available in Fake mode");
     expect(mainSource).toContain("Cache hit ratio");
     expect(mainSource).toContain("usage.cacheHitRatio");
+    expect(indexHtml).toContain('<option value="kimi">Kimi</option>');
+    expect(mainSource).toContain("/api/models?provider=");
     expect(existsSync(resolve(exampleRoot, "uiux-test.html"))).toBe(false);
   });
 
@@ -316,6 +318,48 @@ describe("openrouter-webui example", () => {
       } else {
         process.env.OPENROUTER_API_KEY = originalApiKey;
       }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("returns catalog models for configured OpenAI-compatible providers", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error("Catalog-backed provider model fallback must not call a remote provider.");
+    }) as typeof fetch;
+    const response = new FakeResponse();
+
+    try {
+      await handleApiRequest(
+        new FakeRequest(undefined, "/api/models?provider=kimi", "GET") as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+
+      const body = jsonFromResponse<{
+        provider: string;
+        source: string;
+        models: Array<{
+          id: string;
+          name: string;
+          family: string;
+          contextLength: number;
+          maxOutputTokens: number;
+          contextLengthSource?: string;
+          maxOutputTokensSource?: string;
+        }>;
+      }>(response);
+      const kimiConfig = getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "kimi");
+
+      expect(response.statusCode).toBe(200);
+      expect(body.provider).toBe("kimi");
+      expect(body.source).toBe("catalog");
+      expect(body.models.map((model) => model.id)).toEqual(kimiConfig?.models.map((model) => model.id));
+      expect(body.models[0]).toMatchObject({
+        family: kimiConfig?.models[0]?.providerName,
+        contextLengthSource: "estimated",
+        maxOutputTokensSource: "estimated",
+      });
+    } finally {
       globalThis.fetch = originalFetch;
     }
   });
@@ -558,6 +602,98 @@ describe("openrouter-webui example", () => {
         delete process.env.OPENROUTER_API_KEY;
       } else {
         process.env.OPENROUTER_API_KEY = originalApiKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("runs Kimi through provider-config as an OpenAI-compatible provider", async () => {
+    const originalKimiKey = process.env.KIMI_API_KEY;
+    const originalMoonshotKey = process.env.MOONSHOT_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{
+      url: string;
+      authorization?: string;
+      body: Record<string, unknown>;
+    }> = [];
+    process.env.KIMI_API_KEY = "sk-kimi-trace-test";
+    delete process.env.MOONSHOT_API_KEY;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+      if (url === "https://api.moonshot.cn/v1/chat/completions") {
+        requests.push({
+          url,
+          authorization: headerValue(init?.headers, "Authorization"),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        });
+        return new Response(readFileSync(fixturePath, "utf8"), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const response = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest({
+          provider: "kimi",
+          prompt: "trace the Kimi provider stream",
+          model: "kimi-k2.6",
+        }) as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => response.writableEnded);
+
+      const events = eventsFromSSE(response.chunks.join(""));
+      const runId = events[0]?.runId;
+      const debugResponse = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest(undefined, `/api/runs/${encodeURIComponent(runId ?? "")}/debug`, "GET") as unknown as Parameters<
+          typeof handleApiRequest
+        >[0],
+        debugResponse as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+
+      const traces = jsonFromResponse<Array<{ stage: string; payload: unknown; seq?: number }>>(debugResponse);
+      expect(requests).toEqual([
+        expect.objectContaining({
+          url: "https://api.moonshot.cn/v1/chat/completions",
+          authorization: "Bearer sk-kimi-trace-test",
+          body: expect.objectContaining({
+            model: "kimi-k2.6",
+            stream: true,
+            stream_options: { include_usage: true },
+          }),
+        }),
+      ]);
+      expect(events.some((event) => event.type === "run.finished")).toBe(true);
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "provider.raw",
+        payload: expect.objectContaining({
+          provider: "kimi",
+          chunk: expect.objectContaining({ id: expect.any(String) }),
+        }),
+      }));
+      expect(traces).toContainEqual(expect.objectContaining({
+        stage: "adapter.normalized",
+        payload: expect.objectContaining({
+          provider: "kimi",
+          chunk: expect.objectContaining({ type: "run.started" }),
+        }),
+      }));
+    } finally {
+      if (originalKimiKey === undefined) {
+        delete process.env.KIMI_API_KEY;
+      } else {
+        process.env.KIMI_API_KEY = originalKimiKey;
+      }
+      if (originalMoonshotKey === undefined) {
+        delete process.env.MOONSHOT_API_KEY;
+      } else {
+        process.env.MOONSHOT_API_KEY = originalMoonshotKey;
       }
       globalThis.fetch = originalFetch;
     }
@@ -2553,6 +2689,17 @@ function eventTypesFromSSE(input: string): string[] {
 
 function jsonFromResponse<T>(response: FakeResponse): T {
   return JSON.parse(response.chunks.join("")) as T;
+}
+
+function headerValue(headers: HeadersInit | undefined, name: string): string | undefined {
+  if (headers instanceof Headers) {
+    return headers.get(name) ?? undefined;
+  }
+  if (Array.isArray(headers)) {
+    const entry = headers.find(([key]) => key.toLowerCase() === name.toLowerCase());
+    return entry?.[1];
+  }
+  return headers?.[name] ?? headers?.[name.toLowerCase()];
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void> {
