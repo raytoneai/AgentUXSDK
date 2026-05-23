@@ -466,6 +466,8 @@ function optionalUsage(payload: Record<string, unknown>, issue: IssueSink): void
   optionalNumber(payload.usage, "inputTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "outputTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "reasoningTokens", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "cacheCreationInputTokens", "$.payload.usage", issue);
+  optionalNumber(payload.usage, "cacheReadInputTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "cachedInputTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "totalTokens", "$.payload.usage", issue);
   optionalNumber(payload.usage, "cost", "$.payload.usage", issue);

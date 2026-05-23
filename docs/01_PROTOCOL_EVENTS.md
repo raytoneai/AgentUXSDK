@@ -207,6 +207,8 @@ export type RunFinishedEvent = AgentUXEventBase<"run.finished", {
     inputTokens?: number;
     outputTokens?: number;
     reasoningTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
     cachedInputTokens?: number;
     totalTokens?: number;
     cost?: number;
@@ -234,6 +236,8 @@ export type RunAwaitingInputEvent = AgentUXEventBase<"run.awaiting_input", {
   metadata?: AgentUXPayloadMetadata;
 }>;
 ```
+
+`cacheCreationInputTokens` and `cacheReadInputTokens` preserve provider cache split data when available. `cachedInputTokens` remains supported as an aggregate convenience field, normally `cacheCreationInputTokens + cacheReadInputTokens` for providers that report both buckets; it is not deprecated.
 
 `run.awaiting_input` is resumable and non-terminal. Use it for verification failure, max iterations, severe stuck patterns, external waits, and max-token cycles. Do not model those conditions as `run.error`; reserve `run.error` for transport, auth, policy, provider, parser, and other failure states that actually terminate the run.
 

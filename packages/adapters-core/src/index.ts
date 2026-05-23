@@ -523,6 +523,8 @@ export function usageFromTokenCounts(input: {
   inputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
+  cacheCreationInputTokens?: number;
+  cacheReadInputTokens?: number;
   cachedInputTokens?: number;
   totalTokens?: number;
   cost?: number;
@@ -539,6 +541,12 @@ export function usageFromTokenCounts(input: {
   }
   if (input.reasoningTokens !== undefined) {
     usage.reasoningTokens = input.reasoningTokens;
+  }
+  if (input.cacheCreationInputTokens !== undefined) {
+    usage.cacheCreationInputTokens = input.cacheCreationInputTokens;
+  }
+  if (input.cacheReadInputTokens !== undefined) {
+    usage.cacheReadInputTokens = input.cacheReadInputTokens;
   }
   if (input.cachedInputTokens !== undefined) {
     usage.cachedInputTokens = input.cachedInputTokens;

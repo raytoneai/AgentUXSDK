@@ -117,6 +117,8 @@ describe("validateAgentUXEvent", () => {
         inputTokens: 10,
         outputTokens: 5,
         reasoningTokens: 3,
+        cacheCreationInputTokens: 1,
+        cacheReadInputTokens: 3,
         cachedInputTokens: 4,
         totalTokens: 15,
         cost: 0.0004,
@@ -326,12 +328,26 @@ describe("validateAgentUXEvent", () => {
       ...finished,
       payload: {
         usage: {
+          cacheCreationInputTokens: "1",
+          cacheReadInputTokens: "3",
           cachedInputTokens: "4",
           cost: "0.0004",
           webSearchRequests: "2",
         },
       },
-    })).toMatchObject({ ok: false });
+    })).toMatchObject({
+      ok: false,
+      errors: expect.arrayContaining([
+        {
+          path: "$.payload.usage.cacheCreationInputTokens",
+          message: "cacheCreationInputTokens must be a number when present.",
+        },
+        {
+          path: "$.payload.usage.cacheReadInputTokens",
+          message: "cacheReadInputTokens must be a number when present.",
+        },
+      ]),
+    });
   });
 
   it("accepts a tool call capabilityId string", () => {

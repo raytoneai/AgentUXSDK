@@ -447,6 +447,24 @@ describe("adapter core", () => {
     });
   });
 
+  it("preserves split cache usage fields in helper payloads", () => {
+    expect(usageFromTokenCounts({
+      inputTokens: 600,
+      outputTokens: 50,
+      cacheCreationInputTokens: 200,
+      cacheReadInputTokens: 300,
+      cachedInputTokens: 500,
+      totalTokens: 650,
+    })).toEqual({
+      inputTokens: 600,
+      outputTokens: 50,
+      cacheCreationInputTokens: 200,
+      cacheReadInputTokens: 300,
+      cachedInputTokens: 500,
+      totalTokens: 650,
+    });
+  });
+
   it("routes unknown chunks to callback only with configured fallback visibility", async () => {
     const unknownChunks: unknown[] = [];
     const events = await collectAgentUXAdapterEvents(

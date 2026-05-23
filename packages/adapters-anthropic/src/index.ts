@@ -542,6 +542,8 @@ function runFinishedPayload(input: {
   const usage = usageFromTokenCounts({
     inputTokens: canonicalInputTokens,
     outputTokens: input.outputTokens,
+    cacheCreationInputTokens: input.cacheCreationInputTokens,
+    cacheReadInputTokens: input.cacheReadInputTokens,
     cachedInputTokens: cachedInputTokens(
       input.cacheCreationInputTokens,
       input.cacheReadInputTokens,

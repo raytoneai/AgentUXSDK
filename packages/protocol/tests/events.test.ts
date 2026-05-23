@@ -31,11 +31,13 @@ const builderCases: BuilderCase[] = [
     build: (meta) =>
       agentUXEventBuilders.runFinished(meta, {
         usage: {
-          inputTokens: 1,
+          inputTokens: 10,
           outputTokens: 2,
           reasoningTokens: 1,
-          cachedInputTokens: 1,
-          totalTokens: 3,
+          cacheCreationInputTokens: 1,
+          cacheReadInputTokens: 2,
+          cachedInputTokens: 3,
+          totalTokens: 12,
           cost: 0.001,
           currency: "USD",
           webSearchRequests: 1,

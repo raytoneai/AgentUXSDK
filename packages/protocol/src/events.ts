@@ -159,6 +159,8 @@ export type AgentUXUsage = {
   inputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
+  cacheCreationInputTokens?: number;
+  cacheReadInputTokens?: number;
   cachedInputTokens?: number;
   totalTokens?: number;
   cost?: number;
