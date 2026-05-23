@@ -123,4 +123,61 @@ describe("@agent-ux/provider-config", () => {
     expect(getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "kimi")?.models.map((model) => model.id))
       .toContain("kimi-k2.6");
   });
+
+  it("keeps provider catalog defaults on currently callable model ids", () => {
+    const modelIds = (providerId: string) =>
+      getAgentUXProviderConfig(defaultAgentUXProviderConfigs, providerId)?.models.map((model) => model.id) ?? [];
+
+    expect(modelIds("kimi")).toEqual(expect.arrayContaining([
+      "kimi-k2.6",
+      "moonshot-v1-8k",
+      "moonshot-v1-32k",
+      "moonshot-v1-128k",
+    ]));
+    expect(modelIds("kimi")).not.toContain("moonshot-v1");
+
+    expect(modelIds("openrouter")).toEqual(expect.arrayContaining([
+      "deepseek/deepseek-v4-flash",
+      "anthropic/claude-sonnet-4.6",
+      "openai/gpt-5.2",
+      "google/gemini-3.5-flash",
+    ]));
+    expect(modelIds("openrouter")).not.toContain("google/gemini-2.0-flash-exp:free");
+    expect(modelIds("openrouter")).not.toContain("deepseek/deepseek-chat");
+
+    expect(modelIds("deepseek").slice(0, 2)).toEqual([
+      "deepseek-v4-flash",
+      "deepseek-v4-pro",
+    ]);
+
+    expect(modelIds("google").slice(0, 3)).toEqual([
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.5-pro",
+    ]);
+    expect(modelIds("google")).not.toContain("gemini-2.0-flash-exp");
+    expect(getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "google")?.apiKeyRule?.prefix).toBe("AIza");
+
+    const minimax = getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "minimax");
+    expect(minimax?.chatCompletionsUrl).toBe("https://api.minimax.io/v1/chat/completions");
+    expect(modelIds("minimax").slice(0, 3)).toEqual([
+      "MiniMax-M2.7",
+      "MiniMax-M2.7-highspeed",
+      "MiniMax-M2.5",
+    ]);
+
+    const zhipu = getAgentUXProviderConfig(defaultAgentUXProviderConfigs, "zhipu");
+    expect(zhipu?.chatCompletionsUrl).toBe("https://api.z.ai/api/paas/v4/chat/completions");
+    expect(modelIds("zhipu").slice(0, 3)).toEqual([
+      "glm-5.1",
+      "glm-5",
+      "glm-4.7",
+    ]);
+
+    expect(modelIds("qwen").slice(0, 3)).toEqual([
+      "qwen3.6-plus",
+      "qwen3.6-flash",
+      "qwen3-coder-plus",
+    ]);
+  });
 });

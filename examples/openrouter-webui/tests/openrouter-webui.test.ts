@@ -306,7 +306,7 @@ describe("openrouter-webui example", () => {
       expect(body.warning).toContain("OPENROUTER_API_KEY");
       expect(body.models.map((model) => model.id)).toEqual(openRouterConfig?.models.map((model) => model.id));
       expect(body.models.map((model) => model.id)).toContain(DEFAULT_OPENROUTER_MODEL);
-      expect(body.models.map((model) => model.id)).toContain("anthropic/claude-sonnet-4");
+      expect(body.models.map((model) => model.id)).toContain("anthropic/claude-sonnet-4.6");
       expect(body.models[0]).toMatchObject({
         family: openRouterConfig?.models[0]?.providerName,
         contextLengthSource: "estimated",

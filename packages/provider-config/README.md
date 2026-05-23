@@ -34,6 +34,10 @@ const settingsService = createAgentUXProviderSettingsService({
 });
 ```
 
+## Catalog Freshness
+
+`defaultAgentUXProviderConfigs` is a runnable seed catalog for setup screens and fallback model choices, not a live model registry. Host apps that need the freshest model list should call the provider's Models API when available and treat this package as the fallback shape and validation source.
+
 ## Package Boundary
 
 Owns durable provider configuration before a run starts: provider catalogs, model metadata, key validation, API test request construction, selected model settings, and secret-safe persistence interfaces. It may depend on protocol types, but not runtime, renderers, transport, frontend frameworks, provider SDKs, or raw provider streams.
