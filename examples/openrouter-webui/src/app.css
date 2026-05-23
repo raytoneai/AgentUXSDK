@@ -1637,11 +1637,15 @@ details[open] .card-chevron {
 }
 
 .observer-panel {
-  display: grid;
-  grid-template-rows: auto auto auto auto auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   padding: 16px;
-  overflow: hidden;
+  overflow: auto;
+}
+
+.observer-panel > :not(.debug-pane) {
+  flex: 0 0 auto;
 }
 
 .observer-summary {
@@ -1796,8 +1800,10 @@ details[open] .card-chevron {
 
 .debug-tabs {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: nowrap;
   gap: 4px;
+  min-height: 32px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1824,7 +1830,8 @@ details[open] .card-chevron {
 }
 
 .debug-pane {
-  min-height: 0;
+  flex: 0 0 160px;
+  min-height: 160px;
   overflow: auto;
   padding: 8px;
 }
