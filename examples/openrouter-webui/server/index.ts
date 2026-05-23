@@ -89,6 +89,8 @@ export type RunRequestBody = {
   fakePreset?: unknown;
   reasoningScenario?: unknown;
   speedMultiplier?: unknown;
+  providerEndpoint?: unknown;
+  providerApiKey?: unknown;
   customEndpoint?: unknown;
   customApiKey?: unknown;
 };
@@ -338,8 +340,9 @@ export async function handleApiRequest(
   const provider = providerValue(body.provider);
   const requestedModel = stringValue(body.model);
   const lmStudioBaseUrl = stringValue(body.lmStudioBaseUrl) ?? DEFAULT_LM_STUDIO_BASE_URL;
-  const customEndpoint = normalizeOpenAICompatibleChatEndpoint(body.customEndpoint);
-  const customApiKey = stringValue(body.customApiKey) ?? "";
+  const rawProviderEndpoint = stringValue(body.providerEndpoint ?? body.customEndpoint);
+  const providerEndpoint = normalizeOpenAICompatibleChatEndpoint(rawProviderEndpoint);
+  const providerApiKey = stringValue(body.providerApiKey ?? body.customApiKey) ?? "";
   const demoTool = booleanValue(body.demoTool);
   const demoArtifact = booleanValue(body.demoArtifact);
   const demoCapability = booleanValue(body.demoCapability);
@@ -367,10 +370,12 @@ export async function handleApiRequest(
     return true;
   }
 
-  if (provider === "custom") {
-    const validationError = temporaryProviderValidationError({
-      endpoint: customEndpoint,
-      apiKey: customApiKey,
+  if (provider === "custom" || (rawProviderEndpoint !== undefined && providerEndpoint === undefined)) {
+    const validationError = remoteProviderValidationError({
+      provider,
+      endpoint: providerEndpoint,
+      rawEndpoint: rawProviderEndpoint,
+      apiKey: providerApiKey,
       model: requestedModel,
     });
     if (validationError) {
@@ -383,19 +388,18 @@ export async function handleApiRequest(
 
   const providerConfig = provider === "fake" || provider === "lmstudio"
     ? undefined
-    : provider === "custom"
-      ? temporaryOpenAICompatibleProvider(customEndpoint ?? "", requestedModel ?? "custom-model")
-      : configuredProviderValue(provider);
+    : runtimeOpenAICompatibleProvider({
+      provider,
+      endpoint: providerEndpoint,
+      model: requestedModel,
+    });
   const env = providerConfig === undefined
     ? loadOpenRouterEnv()
-    : provider === "custom"
-      ? {
-        provider: providerConfig,
-        apiKey: customApiKey,
-        model: requestedModel ?? providerConfig.models[0]?.id ?? "custom-model",
-        envVarName: "customApiKey",
-      }
-      : loadConfiguredProviderEnv(providerConfig.id);
+    : runtimeProviderEnv(providerConfig, {
+      provider,
+      apiKey: providerApiKey,
+      model: requestedModel,
+    });
   const runId = createRunId();
   const session = createSession(runId);
   attachSubscriber(req, res, session, afterSeq);
@@ -495,23 +499,38 @@ async function handleProviderTestRequest(
 ): Promise<void> {
   const body = await readRunRequestBody(req);
   const provider = providerValue(body.provider);
-  if (provider !== "custom") {
+  if (provider === "fake" || provider === "lmstudio") {
     sendJSON(res, 400, {
       provider,
       ok: false,
       source: "temporary",
-      message: "Only temporary custom provider tests are supported by this endpoint.",
+      message: "Provider tests are only supported for remote OpenAI-compatible providers.",
     });
     return;
   }
 
-  const endpoint = normalizeOpenAICompatibleChatEndpoint(body.customEndpoint);
-  const apiKey = stringValue(body.customApiKey) ?? "";
-  const model = stringValue(body.model);
-  const validationError = temporaryProviderValidationError({ endpoint, apiKey, model });
+  const rawEndpoint = stringValue(body.providerEndpoint ?? body.customEndpoint);
+  const endpoint = normalizeOpenAICompatibleChatEndpoint(rawEndpoint);
+  const providerConfig = runtimeOpenAICompatibleProvider({
+    provider,
+    endpoint,
+    model: stringValue(body.model),
+  });
+  const env = runtimeProviderEnv(providerConfig, {
+    provider,
+    apiKey: stringValue(body.providerApiKey ?? body.customApiKey) ?? "",
+    model: stringValue(body.model),
+  });
+  const validationError = remoteProviderValidationError({
+    provider,
+    endpoint: providerConfig.chatCompletionsUrl,
+    rawEndpoint,
+    apiKey: env.apiKey,
+    model: env.model,
+  });
   if (validationError) {
     sendJSON(res, 200, {
-      provider: "custom",
+      provider,
       ok: false,
       source: "temporary",
       message: validationError,
@@ -520,14 +539,14 @@ async function handleProviderTestRequest(
   }
 
   try {
-    const response = await fetch(endpoint ?? "", {
+    const response = await fetch(providerConfig.chatCompletionsUrl, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${env.apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model,
+        model: env.model,
         messages: [{ role: "user", content: "Reply with OK." }],
         max_tokens: 1,
         stream: false,
@@ -535,20 +554,20 @@ async function handleProviderTestRequest(
     });
 
     sendJSON(res, 200, {
-      provider: "custom",
+      provider,
       ok: response.ok,
       source: "temporary",
       status: response.status,
       message: response.ok
         ? "Connection successful."
-        : `Custom provider test failed with HTTP ${response.status}.`,
+        : `${providerConfig.displayName ?? providerConfig.name} provider test failed with HTTP ${response.status}.`,
     });
   } catch (error) {
     sendJSON(res, 200, {
-      provider: "custom",
+      provider,
       ok: false,
       source: "temporary",
-      message: error instanceof Error ? error.message : "Custom provider test failed.",
+      message: error instanceof Error ? error.message : "Provider test failed.",
     });
   }
 }
@@ -694,19 +713,66 @@ function temporaryOpenAICompatibleProvider(
   };
 }
 
-function temporaryProviderValidationError(options: {
+function runtimeOpenAICompatibleProvider(options: {
+  provider: RunProvider;
   endpoint?: string;
+  model?: string;
+}): AgentUXProviderConfig {
+  if (options.provider === "custom") {
+    return temporaryOpenAICompatibleProvider(options.endpoint ?? "", options.model ?? "custom-model");
+  }
+
+  const provider = configuredProviderValue(options.provider);
+  return options.endpoint === undefined
+    ? provider
+    : { ...provider, chatCompletionsUrl: options.endpoint };
+}
+
+function runtimeProviderEnv(
+  providerConfig: AgentUXProviderConfig,
+  options: {
+    provider: RunProvider;
+    apiKey: string;
+    model?: string;
+  },
+): ConfiguredProviderEnv {
+  if (options.provider === "custom") {
+    return {
+      provider: providerConfig,
+      apiKey: options.apiKey,
+      model: options.model ?? providerConfig.models[0]?.id ?? "custom-model",
+      envVarName: "providerApiKey",
+    };
+  }
+
+  const env = loadConfiguredProviderEnv(providerConfig.id);
+  return {
+    ...env,
+    provider: providerConfig,
+    apiKey: options.apiKey.trim().length > 0 ? options.apiKey : env.apiKey,
+    model: options.model ?? env.model,
+    envVarName: options.apiKey.trim().length > 0 ? "providerApiKey" : env.envVarName,
+  };
+}
+
+function remoteProviderValidationError(options: {
+  provider: RunProvider;
+  endpoint?: string;
+  rawEndpoint?: string;
   apiKey: string;
   model?: string;
 }): string | undefined {
-  if (!options.endpoint) {
-    return "Custom provider endpoint is required.";
+  if (options.rawEndpoint !== undefined && !options.endpoint) {
+    return "Remote provider endpoint must be an http(s) URL.";
+  }
+  if (options.provider === "custom" && !options.endpoint) {
+    return "Remote provider endpoint is required.";
   }
   if (options.apiKey.trim().length === 0) {
-    return "Custom provider API key is required.";
+    return "Remote provider API key is required.";
   }
   if (!options.model) {
-    return "Custom provider model is required.";
+    return "Remote provider model is required.";
   }
   return undefined;
 }

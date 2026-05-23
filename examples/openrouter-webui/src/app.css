@@ -703,7 +703,29 @@ summary {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
+  gap: 8px 10px;
+}
+
+#real-provider-controls[data-mode="remote"]::after {
+  content: "";
+  order: 1;
+  flex: 0 0 100%;
+  height: 0;
+}
+
+#real-provider-controls[data-mode="remote"] #provider-endpoint-field,
+#real-provider-controls[data-mode="remote"] #provider-api-key-field,
+#real-provider-controls[data-mode="remote"] #provider-model-field,
+#real-provider-controls[data-mode="remote"] .provider-test-button,
+#real-provider-controls[data-mode="remote"] .provider-test-status {
+  order: 0;
+}
+
+#real-provider-controls[data-mode="remote"] #reasoning-mode-field,
+#real-provider-controls[data-mode="remote"] #reasoning-budget-field,
+#real-provider-controls[data-mode="remote"] #exclude-reasoning-field,
+#real-provider-controls[data-mode="remote"] > .scenario-field:last-child {
+  order: 2;
 }
 
 .scenario-label {
@@ -784,17 +806,17 @@ summary {
   font-weight: 650;
 }
 
-.custom-provider-field input {
-  max-width: 360px;
+.remote-provider-field input {
+  max-width: none;
 }
 
-#custom-endpoint-field {
-  flex: 1 1 260px;
+#provider-endpoint-field {
+  flex: 2 1 300px;
 }
 
-#custom-api-key-field,
-#custom-model-field {
-  flex: 1 1 180px;
+#provider-api-key-field,
+#provider-model-field {
+  flex: 1 1 190px;
 }
 
 .provider-test-button {

@@ -41,12 +41,6 @@ type ModelOption = {
   capabilities?: string[];
 };
 
-type ProviderStatusResponse = {
-  provider: string;
-  configured: boolean;
-  source: "server-env";
-};
-
 type ProviderTestResponse = {
   provider: string;
   ok: boolean;
@@ -69,14 +63,14 @@ const modelField = byId<HTMLElement>("model-field");
 const modelSelect = byId<HTMLSelectElement>("model-select");
 const lmStudioBaseUrlInput = byId<HTMLInputElement>("lmstudio-base-url");
 const lmStudioUrlField = byId<HTMLElement>("lmstudio-url-field");
-const customEndpointInput = byId<HTMLInputElement>("custom-endpoint-input");
-const customApiKeyInput = byId<HTMLInputElement>("custom-api-key-input");
-const customModelInput = byId<HTMLInputElement>("custom-model-input");
-const customEndpointField = byId<HTMLElement>("custom-endpoint-field");
-const customApiKeyField = byId<HTMLElement>("custom-api-key-field");
-const customModelField = byId<HTMLElement>("custom-model-field");
-const customProviderTestButton = byId<HTMLButtonElement>("custom-provider-test-button");
-const customProviderTestStatus = byId<HTMLElement>("custom-provider-test-status");
+const providerEndpointInput = byId<HTMLInputElement>("provider-endpoint-input");
+const providerApiKeyInput = byId<HTMLInputElement>("provider-api-key-input");
+const providerModelInput = byId<HTMLInputElement>("provider-model-input");
+const providerEndpointField = byId<HTMLElement>("provider-endpoint-field");
+const providerApiKeyField = byId<HTMLElement>("provider-api-key-field");
+const providerModelField = byId<HTMLElement>("provider-model-field");
+const providerTestButton = byId<HTMLButtonElement>("provider-test-button");
+const providerTestStatus = byId<HTMLElement>("provider-test-status");
 const reasoningModeInput = byId<HTMLSelectElement>("reasoning-mode-input");
 const reasoningBudgetInput = byId<HTMLInputElement>("reasoning-budget-input");
 const reasoningBudgetField = byId<HTMLElement>("reasoning-budget-field");
@@ -148,6 +142,7 @@ let clientSeq = Number(window.localStorage.getItem("agent-ux-client-seq") ?? "0"
 const pendingClientActions = new Set<string>();
 
 type ConversationMessage = { role: "user" | "assistant"; content: string };
+type RemoteProviderDraft = { endpoint: string; apiKey: string; model: string };
 let conversationHistory: ConversationMessage[] = [];
 let currentRunCaptured = false;
 const introducedItemIds = new Set<string>();
@@ -157,34 +152,35 @@ const eventTimestamps = new Map<number, number>();
 let runStartedAt: number | undefined;
 let runDurationMs: number | undefined;
 let runProviderModel: string | undefined;
+let activeProvider: ProviderId = selectedProvider();
+const remoteProviderDrafts = new Map<ProviderId, RemoteProviderDraft>();
 
 runtime.subscribe(render);
 promptInput.addEventListener("input", autosizeComposer);
-providerSelect.addEventListener("change", () => {
-  applySourceMode();
-  void loadModelOptions();
-  render();
-});
+providerSelect.addEventListener("change", handleProviderSelectionChange);
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-source-tab]")) {
   button.addEventListener("click", () => {
     providerSelect.value = button.dataset.sourceTab ?? "fake";
-    applySourceMode();
-    void loadModelOptions();
-    render();
+    handleProviderSelectionChange();
   });
 }
 lmStudioBaseUrlInput.addEventListener("change", render);
-customEndpointInput.addEventListener("input", () => {
-  resetCustomProviderTestStatus();
+providerEndpointInput.addEventListener("input", () => {
+  saveRemoteProviderDraft();
+  resetProviderTestStatus();
   render();
 });
-customApiKeyInput.addEventListener("input", resetCustomProviderTestStatus);
-customModelInput.addEventListener("input", () => {
-  resetCustomProviderTestStatus();
+providerApiKeyInput.addEventListener("input", () => {
+  saveRemoteProviderDraft();
+  resetProviderTestStatus();
+});
+providerModelInput.addEventListener("input", () => {
+  saveRemoteProviderDraft();
+  resetProviderTestStatus();
   render();
 });
-customProviderTestButton.addEventListener("click", () => {
-  void testCustomProvider();
+providerTestButton.addEventListener("click", () => {
+  void testProvider();
 });
 reasoningModeInput.addEventListener("change", updateReasoningBudgetState);
 workbenchViewInput.addEventListener("change", render);
@@ -231,6 +227,7 @@ resumeButton.addEventListener("click", () => {
   }
 });
 
+restoreRemoteProviderDraft(activeProvider);
 applySourceMode();
 autosizeComposer();
 void loadModelOptions();
@@ -246,6 +243,8 @@ async function startRun(options: { resume: boolean }): Promise<void> {
   localRunStatusOverride = undefined;
 
   const isFake = selectedProvider() === "fake";
+  const provider = selectedProvider();
+  const isRemote = isRemoteProvider(provider);
 
   if (!options.resume) {
     runtime.reset();
@@ -350,16 +349,16 @@ async function startRun(options: { resume: boolean }): Promise<void> {
           }
           : {
             prompt: submittedPrompt,
-            provider: selectedProvider(),
+            provider,
             model: selectedModelValue(),
             lmStudioBaseUrl: lmStudioBaseUrlInput.value,
-            customEndpoint: selectedProvider() === "custom" ? customEndpointInput.value : undefined,
-            customApiKey: selectedProvider() === "custom" ? customApiKeyInput.value : undefined,
+            providerEndpoint: isRemote ? providerEndpointInput.value : undefined,
+            providerApiKey: isRemote ? providerApiKeyInput.value : undefined,
             demoTool: demoToolInput.checked,
             demoArtifact: demoArtifactInput.checked,
             demoCapability: demoCapabilityInput.checked,
-            reasoning: selectedProvider() === "openrouter" ? reasoningRequestPolicy() : undefined,
-            excludeReasoning: selectedProvider() === "openrouter" ? excludeReasoningInput.checked : undefined,
+            reasoning: provider === "openrouter" ? reasoningRequestPolicy() : undefined,
+            excludeReasoning: provider === "openrouter" ? excludeReasoningInput.checked : undefined,
             messages: conversationHistory.length > 0 ? conversationHistory : undefined,
           }),
       signal: abortController.signal,
@@ -1415,20 +1414,12 @@ function renderEndpointReference(): void {
       ["POST", "/api/v1/chat", "LM Studio API chat"],
       ["POST", "/api/v1/models/load", "LM Studio API model load"],
     ]
-    : provider === "custom"
+    : isRemoteProvider(provider)
       ? [
-      ["POST", selectedProviderEndpoint("custom"), "Temporary OpenAI-compatible streaming chat"],
+      ["POST", selectedProviderEndpoint(provider), "Temporary OpenAI-compatible streaming chat"],
       ["POST", "/api/provider-test", "Local connection test"],
       ]
-    : provider === "openrouter"
-      ? [
-      ["GET", "/api/v1/models", "OpenRouter model catalog"],
-      ["POST", "/api/v1/chat/completions", "OpenRouter streaming chat"],
-      ]
-      : [
-      ["GET", "/v1/models", `${providerDisplayName(provider)} model catalog or provider-config fallback`],
-      ["POST", "/v1/chat/completions", "OpenAI-compatible streaming chat"],
-    ];
+      : [];
 
   endpointList.replaceChildren(...rows.map(([method, path, note]) => {
     const row = document.createElement("div");
@@ -1770,13 +1761,16 @@ function inlineMarkdown(text: string): (HTMLElement | Text)[] {
 }
 
 async function loadModelOptions(): Promise<void> {
-  if (selectedProvider() === "fake") {
+  const provider = selectedProvider();
+  if (provider === "fake") {
     return;
   }
-  if (selectedProvider() === "custom") {
+  if (isRemoteProvider(provider)) {
+    await loadRemoteProviderModels(provider);
     return;
   }
-  if (selectedProvider() === "lmstudio") {
+
+  if (provider === "lmstudio") {
     renderModelOptions([{
       id: "local-model",
       name: "Loaded LM Studio model",
@@ -1788,28 +1782,36 @@ async function loadModelOptions(): Promise<void> {
     return;
   }
 
-  await loadOpenRouterModels();
 }
 
-async function loadOpenRouterModels(): Promise<void> {
-  const preferred = modelSelect.value || modelSelect.dataset.defaultModel || "";
-  const providerParam = encodeURIComponent(selectedProvider());
+async function loadRemoteProviderModels(provider: ProviderId): Promise<void> {
+  if (provider === "custom") {
+    providerModelInput.placeholder = "model-id";
+    return;
+  }
+
+  const preferred = providerModelInput.value.trim();
+  const providerParam = encodeURIComponent(provider);
 
   try {
-    const [_status, response] = await Promise.all([
-      fetchJSON<ProviderStatusResponse>(`/api/provider-status?provider=${providerParam}`),
-      fetchJSON<ModelsResponse>(`/api/models?provider=${providerParam}`),
-    ]);
-    renderModelOptions(response.models, preferred);
+    const response = await fetchJSON<ModelsResponse>(`/api/models?provider=${providerParam}`);
+    renderRemoteModelInput(response.models, preferred);
   } catch {
-    renderModelOptions([{
-      id: modelSelect.dataset.defaultModel ?? "deepseek/deepseek-v4-flash",
-      name: "DeepSeek V4 Flash",
-      family: "DeepSeek",
-      contextLength: 64000,
-      maxOutputTokens: 8192,
-    }], preferred);
+    const fallback = providerModelInput.value.trim();
+    providerModelInput.placeholder = fallback || "model-id";
   }
+}
+
+function renderRemoteModelInput(models: ModelOption[], preferredModel: string): void {
+  if (models.length === 0) {
+    return;
+  }
+
+  const values = new Set(models.map((model) => model.id));
+  const nextModel = values.has(preferredModel) ? preferredModel : models[0]?.id ?? "";
+  providerModelInput.value = nextModel;
+  providerModelInput.placeholder = nextModel || "model-id";
+  saveRemoteProviderDraft();
 }
 
 function renderModelOptions(models: ModelOption[], preferredModel: string): void {
@@ -1850,17 +1852,17 @@ async function fetchJSON<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function testCustomProvider(): Promise<void> {
-  const endpoint = customEndpointInput.value.trim();
-  const apiKey = customApiKeyInput.value.trim();
-  const model = customModelInput.value.trim();
+async function testProvider(): Promise<void> {
+  const endpoint = providerEndpointInput.value.trim();
+  const apiKey = providerApiKeyInput.value.trim();
+  const model = providerModelInput.value.trim();
   if (!endpoint || !apiKey || !model) {
-    renderCustomProviderTestStatus("error", "Endpoint, key, and model required");
+    renderProviderTestStatus("error", "Endpoint, key, and model required");
     return;
   }
 
-  customProviderTestButton.disabled = true;
-  renderCustomProviderTestStatus("pending", "Testing...");
+  providerTestButton.disabled = true;
+  renderProviderTestStatus("pending", "Testing...");
   try {
     const response = await fetch("/api/provider-test", {
       method: "POST",
@@ -1869,9 +1871,9 @@ async function testCustomProvider(): Promise<void> {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        provider: "custom",
-        customEndpoint: endpoint,
-        customApiKey: apiKey,
+        provider: selectedProvider(),
+        providerEndpoint: endpoint,
+        providerApiKey: apiKey,
         model,
       }),
     });
@@ -1879,39 +1881,40 @@ async function testCustomProvider(): Promise<void> {
       throw new Error(`HTTP ${response.status}`);
     }
     const result = await response.json() as ProviderTestResponse;
-    renderCustomProviderTestStatus(
+    renderProviderTestStatus(
       result.ok ? "ok" : "error",
       result.ok ? "Connection OK" : result.message,
     );
   } catch (error) {
-    renderCustomProviderTestStatus("error", error instanceof Error ? error.message : "Test failed");
+    renderProviderTestStatus("error", error instanceof Error ? error.message : "Test failed");
   } finally {
-    customProviderTestButton.disabled = false;
+    providerTestButton.disabled = false;
   }
 }
 
-function resetCustomProviderTestStatus(): void {
-  renderCustomProviderTestStatus("idle", "Not tested");
+function resetProviderTestStatus(): void {
+  renderProviderTestStatus("idle", "Not tested");
 }
 
-function renderCustomProviderTestStatus(
+function renderProviderTestStatus(
   state: "idle" | "pending" | "ok" | "error",
   message: string,
 ): void {
-  customProviderTestStatus.dataset.state = state === "idle" || state === "pending" ? "" : state;
-  customProviderTestStatus.textContent = message;
+  providerTestStatus.dataset.state = state === "idle" || state === "pending" ? "" : state;
+  providerTestStatus.textContent = message;
 }
 
 function applySourceMode(): void {
   const source = selectedProvider();
   const isFake = source === "fake";
   const isLMStudio = source === "lmstudio";
-  const isCustom = source === "custom";
   const isOpenRouter = source === "openrouter";
   const isReal = !isFake;
+  const isRemote = isRemoteProvider(source);
 
   fakeControls.hidden = !isFake;
   realProviderControls.hidden = isFake;
+  realProviderControls.dataset.mode = isRemote ? "remote" : isLMStudio ? "lmstudio" : "";
   demoFlagsRow.hidden = isFake;
 
   // Clear sidecar tabs whenever the source changes — fake traces don't belong in real-provider view
@@ -1926,12 +1929,12 @@ function applySourceMode(): void {
   // LM Studio URL
   lmStudioBaseUrlInput.disabled = !isLMStudio;
   lmStudioUrlField.hidden = !isLMStudio;
-  modelField.hidden = isCustom;
-  customEndpointField.hidden = !isCustom;
-  customApiKeyField.hidden = !isCustom;
-  customModelField.hidden = !isCustom;
-  customProviderTestButton.hidden = !isCustom;
-  customProviderTestStatus.hidden = !isCustom;
+  modelField.hidden = isRemote;
+  providerEndpointField.hidden = !isRemote;
+  providerApiKeyField.hidden = !isRemote;
+  providerModelField.hidden = !isRemote;
+  providerTestButton.hidden = !isRemote;
+  providerTestStatus.hidden = !isRemote;
 
   demoToolInput.disabled = false;
 
@@ -1965,19 +1968,19 @@ function selectedProvider(): ProviderId {
 }
 
 function selectedModelValue(): string {
-  return selectedProvider() === "custom" ? customModelInput.value.trim() : modelSelect.value;
+  return isRemoteProvider(selectedProvider()) ? providerModelInput.value.trim() : modelSelect.value;
 }
 
 function selectedModelLabel(): string {
-  if (selectedProvider() === "custom") {
-    return customModelInput.value.trim() || "custom model";
+  if (isRemoteProvider(selectedProvider())) {
+    return providerModelInput.value.trim() || "provider model";
   }
   return modelSelect.selectedOptions[0]?.textContent ?? modelSelect.value;
 }
 
 function selectedProviderEndpoint(provider: ProviderId = selectedProvider()): string {
-  if (provider === "custom") {
-    return customEndpointInput.value.trim() || "custom endpoint";
+  if (isRemoteProvider(provider)) {
+    return providerEndpointInput.value.trim() || providerEndpointHint(provider);
   }
   if (provider === "lmstudio") {
     return `${trimTrailingSlash(lmStudioBaseUrlInput.value)}/chat/completions`;
@@ -2402,6 +2405,46 @@ function trimTrailingSlash(value: string): string {
   return value.trim().replace(/\/+$/, "");
 }
 
+function handleProviderSelectionChange(): void {
+  saveRemoteProviderDraft(activeProvider);
+  activeProvider = selectedProvider();
+  restoreRemoteProviderDraft(activeProvider);
+  resetProviderTestStatus();
+  applySourceMode();
+  void loadModelOptions();
+  render();
+}
+
+function isRemoteProvider(provider: ProviderId = selectedProvider()): boolean {
+  return provider !== "fake" && provider !== "lmstudio";
+}
+
+function saveRemoteProviderDraft(provider: ProviderId = activeProvider): void {
+  if (!isRemoteProvider(provider)) {
+    return;
+  }
+  remoteProviderDrafts.set(provider, {
+    endpoint: providerEndpointInput.value,
+    apiKey: providerApiKeyInput.value,
+    model: providerModelInput.value,
+  });
+}
+
+function restoreRemoteProviderDraft(provider: ProviderId): void {
+  if (!isRemoteProvider(provider)) {
+    return;
+  }
+
+  const draft = remoteProviderDrafts.get(provider);
+  const defaultEndpoint = provider === "custom" ? "" : providerEndpointHint(provider);
+  providerEndpointInput.value = draft?.endpoint ?? defaultEndpoint;
+  providerApiKeyInput.value = draft?.apiKey ?? "";
+  providerModelInput.value = draft?.model ?? "";
+  providerEndpointInput.placeholder = provider === "custom"
+    ? "https://api.example.com/v1/chat/completions"
+    : defaultEndpoint;
+}
+
 function providerDisplayName(provider: ProviderId): string {
   switch (provider) {
     case "openrouter": return "OpenRouter";
@@ -2418,7 +2461,7 @@ function providerEndpointHint(provider: ProviderId): string {
     case "kimi": return "https://api.moonshot.cn/v1/chat/completions";
     case "deepseek": return "https://api.deepseek.com/chat/completions";
     case "openrouter": return "https://openrouter.ai/api/v1/chat/completions";
-    case "custom": return selectedProviderEndpoint("custom");
+    case "custom": return "custom endpoint";
     default: return "provider-config chatCompletionsUrl";
   }
 }

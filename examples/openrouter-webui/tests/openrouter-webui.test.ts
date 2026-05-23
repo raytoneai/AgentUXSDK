@@ -234,13 +234,13 @@ describe("openrouter-webui example", () => {
     expect(mainSource).toContain("usage.cacheHitRatio");
     expect(indexHtml).toContain('<option value="kimi">Kimi</option>');
     expect(indexHtml).toContain('data-source-tab="custom"');
-    expect(indexHtml).toContain('id="custom-endpoint-input"');
-    expect(indexHtml).toContain('id="custom-api-key-input"');
-    expect(indexHtml).toContain('id="custom-model-input"');
-    expect(indexHtml).toContain('id="custom-provider-test-button"');
+    expect(indexHtml).toContain('id="provider-endpoint-input"');
+    expect(indexHtml).toContain('id="provider-api-key-input"');
+    expect(indexHtml).toContain('id="provider-model-input"');
+    expect(indexHtml).toContain('id="provider-test-button"');
     expect(mainSource).toContain("/api/models?provider=");
-    expect(mainSource).toContain("customEndpoint");
-    expect(mainSource).toContain("customApiKey");
+    expect(mainSource).toContain("providerEndpoint");
+    expect(mainSource).toContain("providerApiKey");
     expect(existsSync(resolve(exampleRoot, "uiux-test.html"))).toBe(false);
   });
 
@@ -372,7 +372,7 @@ describe("openrouter-webui example", () => {
     }
   });
 
-  it("tests a temporary custom OpenAI-compatible provider without returning the API key", async () => {
+  it("tests a remote OpenAI-compatible provider with temporary request body credentials", async () => {
     const originalFetch = globalThis.fetch;
     const requests: Array<{
       url: string;
@@ -385,7 +385,7 @@ describe("openrouter-webui example", () => {
         : input instanceof URL
           ? input.href
           : input.url;
-      if (url === "https://custom.example/v1/chat/completions") {
+      if (url === "https://api.moonshot.cn/v1/chat/completions") {
         requests.push({
           url,
           authorization: headerValue(init?.headers, "Authorization"),
@@ -400,10 +400,10 @@ describe("openrouter-webui example", () => {
       const response = new FakeResponse();
       await handleApiRequest(
         new FakeRequest({
-          provider: "custom",
-          customEndpoint: "https://custom.example/v1/chat/completions",
-          customApiKey: "sk-custom-test",
-          model: "custom-chat-model",
+          provider: "kimi",
+          providerEndpoint: "https://api.moonshot.cn/v1/chat/completions",
+          providerApiKey: "sk-kimi-ui-test",
+          model: "kimi-k2.6",
         }, "/api/provider-test", "POST") as unknown as Parameters<typeof handleApiRequest>[0],
         response as unknown as Parameters<typeof handleApiRequest>[1],
       );
@@ -418,19 +418,19 @@ describe("openrouter-webui example", () => {
 
       expect(response.statusCode).toBe(200);
       expect(body).toEqual({
-        provider: "custom",
+        provider: "kimi",
         ok: true,
         source: "temporary",
         status: 200,
         message: "Connection successful.",
       });
-      expect(JSON.stringify(body)).not.toContain("sk-custom-test");
+      expect(JSON.stringify(body)).not.toContain("sk-kimi-ui-test");
       expect(requests).toEqual([
         expect.objectContaining({
-          url: "https://custom.example/v1/chat/completions",
-          authorization: "Bearer sk-custom-test",
+          url: "https://api.moonshot.cn/v1/chat/completions",
+          authorization: "Bearer sk-kimi-ui-test",
           body: expect.objectContaining({
-            model: "custom-chat-model",
+            model: "kimi-k2.6",
             stream: false,
             max_tokens: 1,
           }),
@@ -776,6 +776,80 @@ describe("openrouter-webui example", () => {
     }
   });
 
+  it("runs configured remote providers with temporary request body credentials before env fallback", async () => {
+    const originalKimiKey = process.env.KIMI_API_KEY;
+    const originalMoonshotKey = process.env.MOONSHOT_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{
+      url: string;
+      authorization?: string;
+      body: Record<string, unknown>;
+    }> = [];
+    process.env.KIMI_API_KEY = "sk-env-should-not-be-used";
+    delete process.env.MOONSHOT_API_KEY;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+      if (url === "https://api.moonshot.cn/v1/chat/completions") {
+        requests.push({
+          url,
+          authorization: headerValue(init?.headers, "Authorization"),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        });
+        return new Response(readFileSync(fixturePath, "utf8"), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const response = new FakeResponse();
+      await handleApiRequest(
+        new FakeRequest({
+          provider: "kimi",
+          prompt: "trace the Kimi provider stream",
+          model: "kimi-k2.6",
+          providerEndpoint: "https://api.moonshot.cn/v1/chat/completions",
+          providerApiKey: "sk-kimi-ui-run",
+        }) as unknown as Parameters<typeof handleApiRequest>[0],
+        response as unknown as Parameters<typeof handleApiRequest>[1],
+      );
+      await waitFor(() => response.writableEnded);
+
+      const stream = response.chunks.join("");
+      const events = eventsFromSSE(stream);
+
+      expect(requests).toEqual([
+        expect.objectContaining({
+          url: "https://api.moonshot.cn/v1/chat/completions",
+          authorization: "Bearer sk-kimi-ui-run",
+          body: expect.objectContaining({
+            model: "kimi-k2.6",
+            stream: true,
+            stream_options: { include_usage: true },
+          }),
+        }),
+      ]);
+      expect(events.some((event) => event.type === "run.finished")).toBe(true);
+      expect(stream).not.toContain("sk-kimi-ui-run");
+      expect(stream).not.toContain("sk-env-should-not-be-used");
+    } finally {
+      if (originalKimiKey === undefined) {
+        delete process.env.KIMI_API_KEY;
+      } else {
+        process.env.KIMI_API_KEY = originalKimiKey;
+      }
+      if (originalMoonshotKey === undefined) {
+        delete process.env.MOONSHOT_API_KEY;
+      } else {
+        process.env.MOONSHOT_API_KEY = originalMoonshotKey;
+      }
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("runs a temporary custom OpenAI-compatible provider from request body settings", async () => {
     const originalOpenRouterKey = process.env.OPENROUTER_API_KEY;
     const originalFetch = globalThis.fetch;
@@ -809,8 +883,8 @@ describe("openrouter-webui example", () => {
           provider: "custom",
           prompt: "trace the custom provider stream",
           model: "custom-chat-model",
-          customEndpoint: "https://custom.example/v1/chat/completions",
-          customApiKey: "sk-custom-secret",
+          providerEndpoint: "https://custom.example/v1/chat/completions",
+          providerApiKey: "sk-custom-secret",
         }) as unknown as Parameters<typeof handleApiRequest>[0],
         response as unknown as Parameters<typeof handleApiRequest>[1],
       );
@@ -1944,14 +2018,13 @@ describe("openrouter-webui example", () => {
       await browser.selectProvider("openrouter", { dispatchChange: true });
 
       const loaded = await browser.waitForExpression<{
-        options: string[];
+        model: string;
       }>(`
         (() => {
-          const select = document.querySelector("#model-select");
-          if (!(select instanceof HTMLSelectElement)) return false;
-          const options = Array.from(select.options).map((option) => option.value);
-          return options.includes("openai/gpt-4o")
-            ? { options }
+          const input = document.querySelector("#provider-model-input");
+          if (!(input instanceof HTMLInputElement)) return false;
+          return input.value.length > 0
+            ? { model: input.value }
             : false;
         })()
       `, 10_000);
@@ -1959,13 +2032,13 @@ describe("openrouter-webui example", () => {
       await browser.evaluate(`
         (() => {
           const prompt = document.querySelector("#prompt-input");
-          const select = document.querySelector("#model-select");
-          if (!(prompt instanceof HTMLTextAreaElement) || !(select instanceof HTMLSelectElement)) {
+          const model = document.querySelector("#provider-model-input");
+          if (!(prompt instanceof HTMLTextAreaElement) || !(model instanceof HTMLInputElement)) {
             throw new Error("OpenRouter WebUI model settings controls were not found.");
           }
           prompt.value = "use selected model";
-          select.value = "openai/gpt-4o";
-          select.dispatchEvent(new Event("change", { bubbles: true }));
+          model.value = "openai/gpt-4o";
+          model.dispatchEvent(new Event("input", { bubbles: true }));
           document.querySelector("#run-form").requestSubmit();
         })()
       `);
@@ -1974,7 +2047,7 @@ describe("openrouter-webui example", () => {
         document.querySelector("#run-status")?.textContent === "finished"
       `, 10_000);
 
-      expect(loaded.options).toContain(DEFAULT_OPENROUTER_MODEL);
+      expect(loaded.model).toBe(DEFAULT_OPENROUTER_MODEL);
       expect(modelFetches).toBe(1);
       expect(chatRequests[0]).toMatchObject({
         model: "openai/gpt-4o",
