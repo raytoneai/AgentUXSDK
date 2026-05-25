@@ -1,60 +1,60 @@
 # Agent UX SDK
 
-Agent UX SDK helps teams build chat-style Agent interfaces without binding the UI to one LLM provider, agent harness, transport, or frontend framework.
+Provider-neutral runtime for building polished Agent chat UIs from messy model and tool streams.
 
-Agents and LLM providers emit messy streams: text deltas, tool calls, reasoning signals, partial JSON, provider errors, reconnects, and model-specific metadata. Agent UX normalizes those streams into canonical UX events, transports and replays them, reduces them into deterministic headless state, and exposes UI-ready view models for React, Vue, Svelte, CLI, native, or custom renderers.
+Agent UX SDK turns provider-specific stream chunks into one canonical event protocol, replays those events safely, reduces them into deterministic headless state, and exposes UI-ready view models for React, Vue, Svelte, CLI, native, or custom renderers.
 
-The core SDK is not a component library. It is a provider-neutral protocol, adapter layer, stream transport, deterministic runtime, headless state store, and render policy. UI wrappers are thin adapters over stable state, so product teams can design their own Agent chat UX instead of coupling components directly to provider streams.
+It is not a component library. It is the protocol and runtime layer underneath an Agent UI, so product teams can design their own experience without binding the UI to OpenAI, Anthropic, Gemini, OpenRouter, LangChain-style harnesses, SSE, React, or any one rendering stack.
 
-```txt
-Agent / LLM / Agent Harness
-        ↓
-Provider Adapter
-        ↓
-Canonical Agent UX Events
-        ↓
-Transport: SSE / WebSocket / HTTP NDJSON / replay
-        ↓
-Client Runtime
-  - parse
-  - validate
-  - order
-  - dedupe
-  - replay
-  - smooth
-        ↓
-Headless State Store
-        ↓
-Renderer Adapter
-  - React
-  - Vue
-  - Svelte
-  - CLI
-  - Native
+![Agent UX Workbench showing reasoning summaries, deterministic runtime state, and canonical event inspection](docs/assets/agent-ux-workbench-reasoning.png)
+
+## Why Agent UX
+
+Agent interfaces fail when the UI consumes raw provider streams directly. Every provider names text deltas, reasoning, tool calls, partial JSON, errors, usage metadata, reconnects, and finish states differently. That makes the UI brittle and makes replay, debugging, stall handling, and provider switching expensive.
+
+Agent UX gives the UI one stable contract:
+
+- Normalize model/provider output into canonical `agent-ux` events.
+- Transport, order, dedupe, replay, and resume events by `runId` and monotonic `seq`.
+- Reduce the same event sequence into the same state every time.
+- Render from headless view models, not provider streams.
+- Show public reasoning status or summaries without exposing raw chain of thought.
+- Debug the entire path from provider chunk to UI node.
+
+![Agent UX SDK pipeline](docs/assets/agent-ux-pipeline.svg)
+
+## What You Get
+
+- `@agent-ux/protocol`: JSON-first event types, builders, parsing, and validation.
+- `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, reconnect, resume, and stall helpers.
+- `@agent-ux/runtime`: deterministic reducer, headless state, replay, ordering, dedupe, and smoothing.
+- `@agent-ux/render-core`: framework-neutral timeline, message, reasoning, tool, artifact, and error view models.
+- `@agent-ux/diagnostics`: AI-readable replay inspection bundles for event/state/view-model debugging.
+- `@agent-ux/provider-config`: provider catalog, model metadata, API key validation, test requests, and secret-safe settings helpers.
+- `@agent-ux/adapters-core`: shared adapter contracts, lifecycle synthesis, tool argument buffering, and error normalization.
+- `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`: provider stream normalizers.
+- `@agent-ux/react`, `@agent-ux/vue`, `@agent-ux/svelte`: thin framework adapters over runtime and render-core.
+
+## Workbench
+
+The main dogfood app is [examples/openrouter-webui](./examples/openrouter-webui). It is a local Agent chat surface with an observability panel:
+
+- Left side: user-facing chat with streaming text, public reasoning, tool approvals, artifacts, errors, and smoothing.
+- Right side: canonical events, provider raw chunks, adapter chunks, runtime state, render view model, transport status, and diagnostics.
+- Fake mode: deterministic demo streams without any API key.
+- Provider modes: OpenRouter plus OpenAI-compatible providers such as Kimi, DeepSeek, LM Studio, and custom endpoints.
+
+![Agent UX Workbench tool approval and event inspection](docs/assets/agent-ux-workbench-tool-approval.png)
+
+Run it locally:
+
+```sh
+cd examples/openrouter-webui
+npm install
+npm run dev
 ```
 
-## Repo Map
-
-This repository has two layers:
-
-- SDK kernel: protocol, provider adapters, SSE transport, runtime, render-core, and thin framework wrappers.
-- Dogfood examples: starter chat surfaces and inspectors for replaying event logs, checking UI/UX behavior, and debugging event/state/view-model mismatches.
-
-The main workbench is [examples/openrouter-webui](./examples/openrouter-webui): a chat-style Agent UI with an observability side panel. The left side is the user-facing chat surface; the right side exposes canonical events, runtime state, render-core view models, provider metadata, transport status, and logs for analysis.
-
-## Packages
-
-- `@agent-ux/protocol`: event types, builders, parsing, and validation.
-- `@agent-ux/transport-sse`: SSE encode/decode, heartbeat, resume, reconnect, and stall state helpers.
-- `@agent-ux/runtime`: consumes canonical events and produces stable state for chat UIs, replay, dedupe, and smoothing.
-- `@agent-ux/render-core`: projects runtime state into framework-neutral timeline, message, reasoning, tool, artifact, and error view models.
-- `@agent-ux/diagnostics`: creates AI-readable replay inspection bundles from canonical events, runtime state, render-core view models, ordering metadata, and privacy findings.
-- `@agent-ux/provider-config`: pre-run provider catalog, model metadata, API key validation, API test request, and secret-safe settings helpers.
-- `@agent-ux/adapters-core`: shared provider adapter contracts, lifecycle synthesis, tool argument buffering, and error normalization.
-- `@agent-ux/adapters-openai`, `@agent-ux/adapters-anthropic`, `@agent-ux/adapters-gemini`: provider stream normalizers.
-- `@agent-ux/react`: hooks-only React wrapper over runtime and render-core.
-- `@agent-ux/vue`: composables-only Vue wrapper over runtime and render-core.
-- `@agent-ux/svelte`: stores-only Svelte wrapper over runtime and render-core.
+Open the Vite URL and use `Fake` mode to test the full SDK pipeline without provider credentials.
 
 ## Install
 
@@ -62,7 +62,7 @@ The main workbench is [examples/openrouter-webui](./examples/openrouter-webui): 
 npm install @agent-ux/protocol @agent-ux/runtime @agent-ux/render-core @agent-ux/transport-sse
 ```
 
-Add a provider adapter only when you need one:
+Add provider adapters only when needed:
 
 ```sh
 npm install @agent-ux/adapters-openai
@@ -70,7 +70,7 @@ npm install @agent-ux/adapters-openai
 
 ## Typical Chat Agent Path
 
-On the server or agent harness side, normalize provider chunks into Agent UX events before they reach the UI:
+On the server or agent harness side, normalize provider chunks before they reach the UI:
 
 ```ts
 import { openAIAdapter } from "@agent-ux/adapters-openai";
@@ -98,7 +98,7 @@ source.addEventListener("agentux", (message) => {
 });
 ```
 
-For offline replay, tests, or custom harnesses, you can also dispatch canonical events directly:
+For offline replay, tests, or custom harnesses, dispatch canonical events directly:
 
 ```ts
 import { createRunStartedEvent, createTextDeltaEvent } from "@agent-ux/protocol";
@@ -120,7 +120,32 @@ runtime.dispatch(createTextDeltaEvent(
 const viewModel = createAgentUXViewModel(runtime.getState());
 ```
 
-For AI-readable offline diagnostics, parse JSONL or SSE text into canonical events and inspect the replay bundle:
+## Core Event Contract
+
+Every event is JSON-serializable and carries the fields needed for ordering, replay, and stable rendering:
+
+```ts
+type AgentUXEventBase = {
+  protocol: "agent-ux";
+  version: "0.1";
+  id: string;
+  runId: string;
+  threadId?: string;
+  messageId?: string;
+  parentId?: string;
+  seq: number;
+  type: string;
+  ts: number;
+  visibility?: "user" | "developer" | "debug" | "hidden";
+  payload: Record<string, unknown>;
+};
+```
+
+The first protocol version covers run lifecycle, steps, streaming text, public reasoning state, tool calls, tool approval, state snapshots and patches, artifacts, errors, and heartbeats.
+
+## Diagnostics And Replay
+
+Parse JSONL or SSE text into canonical events and inspect the replay bundle:
 
 ```ts
 import { inspectAgentUXEvents, parseAgentUXDiagnosticStream } from "@agent-ux/diagnostics";
@@ -130,6 +155,8 @@ const inspection = inspectAgentUXEvents(events, { runId: "run_1" });
 
 console.log(inspection.findings);
 ```
+
+The [examples/agent-run-inspector](./examples/agent-run-inspector) app can replay bundled fixtures, pasted streams, or live SSE URLs without a backend.
 
 ## SSE Resume
 
